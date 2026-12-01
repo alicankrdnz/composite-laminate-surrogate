@@ -56,6 +56,7 @@ optimization:
   min_safety_factor: 1.5
   stiffness_metric: A11
   surrogate_margin: 0.05
+  balanced: false           # true -> require A16 = A26 = 0 (balanced laminate)
   pop_size: 160
   generations: 150
   compare_with_clt_driven: true   # also run NSGA-II directly on the CLT solver

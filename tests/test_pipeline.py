@@ -127,3 +127,13 @@ def test_nsga2_with_clt_finds_feasible_designs():
     assert mask.any()
     for lam in (res.laminates[i] for i in np.where(mask)[0]):
         assert lam.n_plies <= 12 and set(np.abs(lam.angles)) <= {0, 45, 90}
+
+
+def test_shear_coupling_measure_matches_abd():
+    from laminate_surrogate.optimization import shear_coupling
+    m = get_material("T300/5208")
+    for half in ([0, 30, -30, 90], [45, -45, 0, 0], [0, 30, 0, 30], [30, 30, 30]):
+        lam = symmetric(half, m)
+        A = clt.abd_matrices(lam).A
+        coupled = abs(A[0, 2]) + abs(A[1, 2]) > 1e-9 * A[0, 0]
+        assert (shear_coupling(lam) > 1e-9) == coupled, half

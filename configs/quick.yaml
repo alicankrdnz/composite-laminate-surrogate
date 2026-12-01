@@ -52,6 +52,7 @@ optimization:
   min_safety_factor: 1.5
   stiffness_metric: A11
   surrogate_margin: 0.05
+  balanced: false           # true -> require A16 = A26 = 0 (balanced laminate)
   pop_size: 40
   generations: 10
   compare_with_clt_driven: true

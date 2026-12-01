@@ -22,7 +22,7 @@ from .laminate import Laminate  # noqa: E402
 plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 150, "axes.grid": True,
                      "grid.alpha": 0.3, "font.size": 9})
 
-MODEL_COLORS = {"mlp": "#1f77b4", "resmlp": "#2ca02c", "cnn": "#d62728",
+MODEL_COLORS = {"mlp": "#1f77b4", "resmlp": "#2ca02c", "cnn": "#d62728", "physics": "#9467bd",
                 "linear_regression": "#7f7f7f", "random_forest": "#8c564b",
                 "gradient_boosting": "#ff7f0e"}
 
@@ -186,7 +186,8 @@ def plot_model_comparison(metrics: pd.DataFrame, targets: Sequence[str], path=No
     ax.set_ylabel(metric)
     lo = float(np.nanmin(metrics[metrics["target"].isin(targets)][metric]))
     ax.set_ylim(max(min(lo, 0.9) - 0.02, -0.1), 1.005)
-    ax.legend(fontsize=7, ncol=3)
+    ax.legend(fontsize=7, ncol=len(models), loc="upper center", bbox_to_anchor=(0.5, -0.28),
+              frameon=False)
     ax.set_title(f"Test-set {metric} (unseen stacking sequences)", fontsize=9)
     return _save(fig, path)
 

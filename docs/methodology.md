@@ -200,6 +200,12 @@ CLT is provided for comparison.
 * Material values are representative textbook data, not design allowables.
 * The surrogate is only valid inside the sampled design space (materials, Vf,
   4–24 symmetric plies, 15° angle grid, |N|/h = 20–800 MPa, in-plane loads).
+  Even inside it, coverage is uneven: random stacking sequences rarely produce
+  strongly coupled unbalanced layups (many plies at the same +θ). Surrogate errors
+  of 25–35 % were observed there, and an optimiser seeks such extremes. CLT
+  verification of optimised designs is therefore mandatory; the optional
+  balanced-laminate constraint (A16 = A26 = 0, exact from Σ t sin2θ and Σ t sin4θ)
+  keeps the search in the well-covered region.
 * CLT itself is cheap (≈ 1–5 ms per load case here). The speed-up therefore
   comes mainly from batched inference; the surrogate framework becomes most
   valuable when the ground-truth solver is expensive (e.g. FE, progressive

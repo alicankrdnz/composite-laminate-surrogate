@@ -127,7 +127,7 @@ def main(argv=None):
     for lam, N in lams[:n_clt]:
         analyze_laminate(lam, N, progressive=True)
     times["CLT: FPF + progressive LPF"] = 1e6 * (time.perf_counter() - t0) / n_clt
-    for a in ("mlp", "resmlp", "cnn"):
+    for a in ("mlp", "resmlp", "cnn", "physics"):
         path = model_dir / f"{a}.pt"
         if not path.exists():
             continue

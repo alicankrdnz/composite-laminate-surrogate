@@ -47,6 +47,7 @@ class DesignProblem:
     min_safety_factor: float = 1.5
     stiffness_metric: str = "A11"
     surrogate_margin: float = 0.05  # extra margin on surrogate-predicted constraints
+    balanced: bool = False  # require A16 = A26 = 0 (no shear-extension coupling)
     training_stress_range: Tuple[float, float] = (20.0, 800.0)  # |N|/h validity range
     objectives: Sequence[str] = ("weight", "stiffness", "failure_load", "failure_index")
 
@@ -64,6 +65,18 @@ class DesignProblem:
         return symmetric(half, self.material, name=stacking_signature(half))
 
 
+def shear_coupling(lam: Laminate) -> float:
+    """Exact, material-independent measure of in-plane shear-extension coupling.
+
+    A16 and A26 depend on the layup only through the lamination-parameter sums
+    V2 = Σ t_k sin 2θ_k / h and V4 = Σ t_k sin 4θ_k / h; both vanish for a
+    balanced laminate. Returns |V2| + |V4| (0 = no coupling).
+    """
+    th = np.deg2rad(lam.angles)
+    t = lam.thicknesses / lam.thickness
+    return float(abs(np.sum(t * np.sin(2 * th))) + abs(np.sum(t * np.sin(4 * th))))
+
+
 # ---------------------------------------------------------------------------
 # Evaluators: return dict of arrays with keys
 #   weight, stiffness, failure_load, failure_index, safety_factor, displacement
@@ -77,6 +90,7 @@ def surrogate_evaluator(surrogate) -> Callable:
         return {
             "weight": np.array([l.areal_mass for l in lams]),
             "thickness": np.array([l.thickness for l in lams]),
+            "coupling": np.array([shear_coupling(l) for l in lams]),
             "stiffness": p[problem.stiffness_metric],
             "failure_load": p["fpf_load"],
             "failure_index": p["fi_max"],
@@ -97,6 +111,7 @@ def clt_evaluator() -> Callable:
         return {
             "weight": np.array([l.areal_mass for l in lams]),
             "thickness": np.array([l.thickness for l in lams]),
+            "coupling": np.array([shear_coupling(l) for l in lams]),
             "stiffness": np.array([stiff(r) for r in rs]),
             "failure_load": np.array([r["fpf_load"] for r in rs]),
             "failure_index": np.array([r["fi_max"] for r in rs]),
@@ -117,6 +132,8 @@ def objectives_and_violation(problem: DesignProblem, ev: Dict[str, np.ndarray],
     cv = (np.maximum(0, sf_req - ev["safety_factor"]) / sf_req
           + np.maximum(0, ev["displacement"] - d_allow) / d_allow
           + np.maximum(0, ev["thickness"] - problem.max_thickness) / problem.max_thickness)
+    if problem.balanced:
+        cv = cv + np.maximum(0.0, ev["coupling"] - 1e-9)  # geometric, exact (no surrogate)
     if surrogate:
         s_avg = np.linalg.norm(problem.N) / ev["thickness"]
         lo, hi = problem.training_stress_range
@@ -322,6 +339,9 @@ def verify_designs(problem: DesignProblem, result: OptimizationResult,
                    mask: Optional[np.ndarray] = None) -> pd.DataFrame:
     mask = result.pareto_mask() if mask is None else mask
     idx = np.where(mask)[0]
+    if idx.size == 0:  # no surrogate-feasible design: nothing to verify
+        return pd.DataFrame(columns=["stacking", "n_plies", "thickness_mm", "weight_kg_m2",
+                                     "feasible_clt"])
     lams = [result.laminates[i] for i in idx]
     clt_ev = clt_evaluator()(problem, lams)
     _, cv_clt = objectives_and_violation(problem, clt_ev, surrogate=False)

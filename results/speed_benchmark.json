@@ -1,0 +1,12 @@
+{
+ "CLT: FPF (4 criteria)": 1211.129000002984,
+ "CLT: FPF + progressive LPF": 5607.981666665485,
+ "surrogate mlp (batch 10k)": 73.99522999985493,
+ "surrogate mlp (single design)": 5321.049999984098,
+ "surrogate resmlp (batch 10k)": 108.56558999948902,
+ "surrogate resmlp (single design)": 7648.985999985598,
+ "surrogate cnn (batch 10k)": 624.2672799999127,
+ "surrogate cnn (single design)": 14557.807999954093,
+ "surrogate physics (batch 10k)": 118.64515999986907,
+ "surrogate physics (single design)": 15229.576999990968
+}

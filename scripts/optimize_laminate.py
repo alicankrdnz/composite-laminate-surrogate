@@ -48,6 +48,7 @@ def main(argv=None):
         max_plies=min(oc["max_plies"], sur.pre.max_plies), max_thickness=oc["max_thickness"],
         max_displacement=oc["max_displacement"], min_safety_factor=oc["min_safety_factor"],
         stiffness_metric=oc["stiffness_metric"], surrogate_margin=oc["surrogate_margin"],
+        balanced=oc.get("balanced", False),
         training_stress_range=tuple(cfg["dataset"]["stress_range"]))
     ncfg = NSGA2Config(pop_size=oc["pop_size"], generations=oc["generations"], seed=cfg["seed"])
 

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import torch  # noqa: E402
 
 from laminate_surrogate import visualization as viz  # noqa: E402
 from laminate_surrogate.config import load_config, resolve  # noqa: E402
@@ -47,6 +48,8 @@ def main(argv=None):
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--archs", nargs="*", default=None)
     ap.add_argument("--no-baselines", action="store_true")
+    ap.add_argument("--eval-only", action="store_true",
+                    help="skip training: load saved ensembles from models/ and re-evaluate")
     args = ap.parse_args(argv)
     cfg = load_config(args.config, args.set)
     tc = cfg["training"]
@@ -85,7 +88,14 @@ def main(argv=None):
     print(f"\n=== training {len(jobs)} networks ({len(archs)} architectures x {n_ens} "
           f"ensemble members), {n_par} in parallel x {threads} threads ===", flush=True)
     t_all = time.perf_counter()
-    if n_par > 1:
+    if args.eval_only:
+        results = []
+        for a in archs:
+            ck = torch.load(model_dir / f"{a}.pt", map_location="cpu", weights_only=False)
+            with open(model_dir / f"{a}.history.json") as f:
+                hs = json.load(f)
+            results += [(a, j, sd, h) for j, (sd, h) in enumerate(zip(ck["members"], hs))]
+    elif n_par > 1:
         with ProcessPoolExecutor(max_workers=n_par) as ex:
             results = list(ex.map(train_member, jobs))
     else:
@@ -100,7 +110,8 @@ def main(argv=None):
             m.load_state_dict(sd)
             members.append(m)
             hists.append(h)
-        save_surrogate(model_dir / f"{arch}.pt", members, make_cfg(arch, 0), pre, hists)
+        if not args.eval_only:
+            save_surrogate(model_dir / f"{arch}.pt", members, make_cfg(arch, 0), pre, hists)
         histories[arch] = hists[0]
         for label, sur in ((arch, Surrogate(members, pre, arch)),
                            (f"{arch} (single)", Surrogate(members[:1], pre, arch))):
