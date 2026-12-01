@@ -1,0 +1,57 @@
+# Smoke-test configuration (~1-2 min): small dataset, few epochs
+seed: 0
+paths:
+  dataset: results_quick/data/laminate_dataset.csv.gz
+  splits: results_quick/data/splits.json
+  example_dataset: results_quick/data/sample.csv
+  models: results_quick/models
+  results: results_quick
+dataset:
+  n_configs: 600
+  n_load_cases: 4
+  allowed_angles: [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90]
+  min_plies: 4
+  max_plies: 24
+  balanced_fraction: 0.5
+  materials: null
+  criterion: tsai_wu
+  stress_range: [20.0, 800.0]
+  t_range: [0.10, 0.30]
+  scatter: 0.03
+  n_workers: null
+  split_fractions: [0.70, 0.15, 0.15]
+training:
+  architectures: [mlp, resmlp, cnn, physics]
+  epochs: 8
+  batch_size: 256
+  lr: 0.002
+  weight_decay: 1.0e-5
+  ply_loss_weight: 0.5
+  patience: 10
+  threads: 0
+  model_kwargs:
+    mlp: {hidden: [256, 256], dropout: 0.0}
+    resmlp: {width: 128, n_blocks: 2, dropout: 0.0}
+    cnn: {channels: 48, kernel: 3, dilations: [1, 2], head_hidden: 128, dropout: 0.0}
+    physics: {width: 128, n_blocks: 2, dropout: 0.0}
+  baselines: true
+  ensemble_size: 2
+  parallel_jobs: 4
+  crit_loss_weight: 0.1
+  crit_weight_beta: 4.0
+  crit_weight_tau: 0.05
+optimization:
+  surrogate: best
+  material: IM7/8552
+  load: [800.0, 300.0, 150.0]
+  allowed_angles: [0, 45, -45, 90]
+  min_plies: 4
+  max_plies: 24
+  max_thickness: 3.2
+  max_displacement: 3.0
+  min_safety_factor: 1.5
+  stiffness_metric: A11
+  surrogate_margin: 0.05
+  pop_size: 40
+  generations: 10
+  compare_with_clt_driven: true

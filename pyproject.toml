@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "laminate-surrogate"
+version = "1.0.0"
+description = "Deep-learning surrogate modelling of composite laminate failure (CLT + failure criteria + NSGA-II)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "alicankrdnz"}]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "pandas>=2.1", "scikit-learn>=1.4",
+                "matplotlib>=3.8", "torch>=2.2", "pyyaml>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/alicankrdnz"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools]
+packages = ["laminate_surrogate"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
