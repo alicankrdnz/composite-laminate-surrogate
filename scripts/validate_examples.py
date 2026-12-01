@@ -23,7 +23,7 @@ from laminate_surrogate.analysis import analyze_laminate, failure_index_sweep  #
 from laminate_surrogate.config import load_config, resolve  # noqa: E402
 from laminate_surrogate.failure import CRITERIA, failure_envelope  # noqa: E402
 from laminate_surrogate.laminate import Laminate, symmetric  # noqa: E402
-from laminate_surrogate.materials import Lamina, get_material  # noqa: E402
+from laminate_surrogate.materials import get_material, material_at_vf  # noqa: E402
 from laminate_surrogate.training import Surrogate, design_frame  # noqa: E402
 
 EXAMPLES = [
@@ -66,6 +66,7 @@ def main(argv=None):
         r = {"case": name, "material": mat, "stacking": lam.stacking_string(),
              "Nx,Ny,Nxy [N/mm]": str(N)}
         for k, label in (("fi_max", "max FI"), ("safety_factor", "SF"),
+                         ("structural_sf", "structural SF"), ("buckling_load", "buckling load"),
                          ("fpf_load", "FPF load"), ("lpf_load", "LPF load"),
                          ("A11", "A11"), ("D11", "D11"), ("max_displacement", "disp")):
             truth = ref[k] if k in ref else (ref["A"][0, 0] if k == "A11" else ref["D"][0, 0])
@@ -114,15 +115,14 @@ def main(argv=None):
     for _, r in bench.iterrows():
         ang = r[[f"angle_{i:02d}" for i in range(max_plies)]].to_numpy(float)
         ang = ang[np.isfinite(ang)]
-        mat = Lamina(r["material"], r["E1"], r["E2"], r["G12"], r["nu12"], r["Xt"], r["Xc"],
-                     r["Yt"], r["Yc"], r["S"], r["rho"], r["t_ply"], r["Vf"])
+        mat = material_at_vf(r["material"], float(r["Vf"]), float(r["t_ply"]))
         lams.append((Laminate(ang, mat), r[["Nx", "Ny", "Nxy"]].to_numpy(float)))
     times = {}
     n_clt = 300
     t0 = time.perf_counter()
     for lam, N in lams[:n_clt]:
         analyze_laminate(lam, N, progressive=False)
-    times["CLT: FPF (4 criteria)"] = 1e6 * (time.perf_counter() - t0) / n_clt
+    times["CLT: FPF (5 criteria) + buckling"] = 1e6 * (time.perf_counter() - t0) / n_clt
     t0 = time.perf_counter()
     for lam, N in lams[:n_clt]:
         analyze_laminate(lam, N, progressive=True)

@@ -27,7 +27,7 @@ import numpy as np
 
 from .materials import Lamina
 
-CRITERIA = ("max_stress", "max_strain", "tsai_hill", "tsai_wu")
+CRITERIA = ("max_stress", "max_strain", "tsai_hill", "tsai_wu", "hashin")
 FIBRE, MATRIX = 0, 1
 _EPS = 1e-30
 _RMAX = 1e9  # strength ratio reported for (practically) unloaded plies
@@ -116,6 +116,114 @@ def tsai_wu(sig, m: Lamina) -> FailureResult:
     return FailureResult(fi, R, failure_mode(sig, m))
 
 
+def hashin(sig, m: Lamina) -> FailureResult:
+    """Hashin (1980) plane-stress criterion, mode-separated.
+
+    fibre tension     (s1 >= 0): (s1/Xt)^2 + (t12/S)^2
+    fibre compression (s1 <  0): (s1/Xc)^2
+    matrix tension    (s2 >= 0): (s2/Yt)^2 + (t12/S)^2
+    matrix compression(s2 <  0): (s2/2S_T)^2 + [(Yc/2S_T)^2 - 1] s2/Yc + (t12/S)^2
+    with S_T = Yc / (2 tan 53°). ``fi`` is the largest active mode index and
+    ``mode`` is fibre or matrix accordingly.
+    """
+    s1, s2, t = _split(sig)
+    ST = m.S_T
+    f_fib = np.where(s1 >= 0, (s1 / m.Xt) ** 2 + (t / m.S) ** 2, (s1 / m.Xc) ** 2)
+    f_mat = np.where(s2 >= 0, (s2 / m.Yt) ** 2 + (t / m.S) ** 2,
+                     (s2 / (2 * ST)) ** 2 + ((m.Yc / (2 * ST)) ** 2 - 1) * s2 / m.Yc
+                     + (t / m.S) ** 2)
+    fi = np.maximum(f_fib, f_mat)
+    mode = np.where(f_fib > f_mat, FIBRE, MATRIX).astype(int)  # tie (pure shear) -> matrix
+    # proportional loading from zero: every active mode is a quadratic in R
+    a_f = np.where(s1 >= 0, (s1 / m.Xt) ** 2 + (t / m.S) ** 2, (s1 / m.Xc) ** 2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        R_f = np.where(a_f > _EPS, 1 / np.sqrt(a_f), _RMAX)
+        a_m = np.where(s2 >= 0, (s2 / m.Yt) ** 2 + (t / m.S) ** 2,
+                       (s2 / (2 * ST)) ** 2 + (t / m.S) ** 2)
+        b_m = np.where(s2 >= 0, 0.0, ((m.Yc / (2 * ST)) ** 2 - 1) * s2 / m.Yc)
+        sq = np.sqrt(b_m * b_m + 4 * a_m)
+        R_m = np.where(a_m > _EPS, np.where(b_m >= 0, 2 / (b_m + sq), (sq - b_m) / (2 * a_m)),
+                       np.where(b_m > _EPS, 1 / np.maximum(b_m, _EPS), _RMAX))
+    R = np.minimum(np.minimum(R_f, R_m), _RMAX)
+    return FailureResult(fi, R, mode)
+
+
+def failure_index(criterion: str, sig, m: Lamina, S=None) -> np.ndarray:
+    """Failure index only (fast path used inside the strength-ratio search)."""
+    if criterion == "hashin":
+        s1, s2, t = sig[..., 0], sig[..., 1], sig[..., 2]
+        tt = (t / m.S) ** 2
+        ST2 = 2.0 * m.S_T
+        f_fib = np.where(s1 >= 0, (s1 / m.Xt) ** 2 + tt, (s1 / m.Xc) ** 2)
+        f_mat = np.where(s2 >= 0, (s2 / m.Yt) ** 2 + tt,
+                         (s2 / ST2) ** 2 + ((m.Yc / ST2) ** 2 - 1) * s2 / m.Yc + tt)
+        return np.maximum(f_fib, f_mat)
+    if criterion == "tsai_wu":
+        c = tsai_wu_coefficients(m)
+        s1, s2, t = sig[..., 0], sig[..., 1], sig[..., 2]
+        return (c["F11"] * s1 ** 2 + c["F22"] * s2 ** 2 + c["F66"] * t ** 2
+                + 2 * c["F12"] * s1 * s2 + c["F1"] * s1 + c["F2"] * s2)
+    S = _compliance(m) if S is None else S
+    return evaluate(criterion, sig, sig @ S.T, m).fi
+
+
+def _compliance(m: Lamina) -> np.ndarray:
+    return np.array([[1 / m.E1, -m.nu12 / m.E1, 0], [-m.nu12 / m.E1, 1 / m.E2, 0],
+                     [0, 0, 1 / m.G12]])
+
+
+def strength_ratio(criterion: str, m: Lamina, sig_mech, sig_res=None,
+                   n_grid: int = 28, n_bisect: int = 32) -> FailureResult:
+    """Strength ratio with residual stresses: smallest R >= 0 such that
+    FI(sig_res + R * sig_mech) = 1 (only the mechanical load is scaled).
+
+    ``fi`` is evaluated at R = 1 (the applied load plus the residual stress)
+    and ``mode`` at the failure point. Without residual stresses this returns
+    the closed-form result of :func:`evaluate`. If the residual stress alone
+    already violates the criterion, R = 0.
+    """
+    sig_mech = np.asarray(sig_mech, float)
+    S = _compliance(m)
+    if sig_res is None or not np.any(sig_res):
+        return evaluate(criterion, sig_mech, sig_mech @ S.T, m)
+    sig_res = np.broadcast_to(np.asarray(sig_res, float), sig_mech.shape)
+
+    def fi_of(sig):
+        return failure_index(criterion, sig, m, S)
+
+    lam = np.geomspace(1e-4, 1e6, n_grid)
+    trial = sig_res[..., None, :] + lam[:, None] * sig_mech[..., None, :]
+    f = fi_of(trial)  # (..., G)
+    f0 = fi_of(sig_res)
+    above = f >= 1.0
+    has = above.any(-1)
+    first = np.argmax(above, axis=-1)
+    hi = np.where(has, lam[first], _RMAX)
+    lo = np.where(first > 0, lam[np.maximum(first - 1, 0)], 0.0)
+    for _ in range(n_bisect):
+        mid = 0.5 * (lo + hi)
+        fm = fi_of(sig_res + mid[..., None] * sig_mech)
+        up = fm >= 1.0
+        hi = np.where(has & up, mid, hi)
+        lo = np.where(has & ~up, mid, lo)
+    R = np.where(f0 >= 1.0, 0.0, np.where(has, hi, _RMAX))
+    fail_sig = sig_res + np.minimum(R, 1e3)[..., None] * sig_mech
+    mode = evaluate(criterion, fail_sig, fail_sig @ S.T, m).mode
+    sig_applied = sig_res + sig_mech
+    fi = fi_of(sig_applied)
+    return FailureResult(fi, np.minimum(R, _RMAX), mode)
+
+
+def fibre_strength_ratio(m: Lamina, s1_mech, s1_res=None):
+    """Fibre-only (max stress on sigma1) ratio, used for matrix-cracked plies."""
+    s1_mech = np.asarray(s1_mech, float)
+    s1_res = np.zeros_like(s1_mech) if s1_res is None else np.asarray(s1_res, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        R = np.where(s1_mech > 0, (m.Xt - s1_res) / s1_mech,
+                     np.where(s1_mech < 0, (-m.Xc - s1_res) / s1_mech, _RMAX))
+    return np.clip(R, 0.0, _RMAX)
+
+
 def evaluate(criterion: str, stress_local, strain_local, m: Lamina) -> FailureResult:
     if criterion == "max_stress":
         return max_stress(stress_local, m)
@@ -125,6 +233,8 @@ def evaluate(criterion: str, stress_local, strain_local, m: Lamina) -> FailureRe
         return tsai_hill(stress_local, m)
     if criterion == "tsai_wu":
         return tsai_wu(stress_local, m)
+    if criterion == "hashin":
+        return hashin(stress_local, m)
     raise ValueError(f"Unknown criterion '{criterion}'. Choose from {CRITERIA}")
 
 

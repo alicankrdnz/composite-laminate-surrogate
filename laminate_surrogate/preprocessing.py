@@ -1,11 +1,13 @@
 """Feature engineering, target transforms and leakage-free data splitting.
 
-Inputs (no solver output is ever used as an input feature)
+Inputs (nominal design values only; no solver output and no hidden specimen
+value is ever used as an input feature)
     * Ply sequence tensor (B, L, C): for every ply slot
       cos 2θ, sin 2θ, cos 4θ, sin 4θ, presence mask, normalised mid-plane
       position z/h and relative thickness t/t_ref. Empty slots are zero.
     * Scalar tensor (B, S): lamina properties (log moduli / strengths, ν12,
-      Vf, ρ, t_ply), number of plies, thickness and the applied loads
+      Vf, ρ, t_ply), thermal data (alpha1, alpha2, cure dT), number of plies,
+      nominal thickness and the applied loads
       (N in N/mm and average stresses N/h in MPa).
 
 Targets
@@ -26,6 +28,7 @@ import pandas as pd
 PLY_CHANNELS = ("cos2", "sin2", "cos4", "sin4", "mask", "z_rel", "t_rel")
 SCALAR_FEATURES = ("log_E1", "log_E2", "log_G12", "nu12", "log_Xt", "log_Xc", "log_Yt",
                    "log_Yc", "log_S", "Vf", "rho", "t_ply", "n_plies", "log_thickness",
+                   "alpha1_e6", "alpha2_e6", "dT_cure",
                    "Nx", "Ny", "Nxy", "sx_avg", "sy_avg", "sxy_avg", "log_N_mag")
 
 # name -> transform ("log" | "asinh" | "none")
@@ -39,7 +42,9 @@ SCALAR_TARGETS: Dict[str, str] = {
     "D11": "log", "D22": "log", "D66": "log",
     "max_abs_strain": "log",
     "max_displacement": "log",
+    "buckling_load": "log",
 }
+# derived (not learned separately): structural_sf = min(safety_factor, buckling_load / |N|)
 PLY_TARGETS = ("s1", "s2", "t12", "R")
 STRESS_REF = 50.0  # MPa, scale inside asinh for ply stresses
 T_REF = 0.2  # mm
@@ -79,15 +84,16 @@ def build_ply_features(angles: np.ndarray, t_ply: np.ndarray) -> np.ndarray:
 
 
 _RAW_INPUTS = ("E1", "E2", "G12", "nu12", "Xt", "Xc", "Yt", "Yc", "S", "Vf", "rho", "t_ply",
-               "n_plies", "thickness", "Nx", "Ny", "Nxy")
+               "n_plies", "thickness", "alpha1", "alpha2", "dT_cure", "Nx", "Ny", "Nxy")
 
 
 def build_scalar_features(df: pd.DataFrame) -> np.ndarray:
     a = df[list(_RAW_INPUTS)].to_numpy(float)
-    (E1, E2, G12, nu12, Xt, Xc, Yt, Yc, S, Vf, rho, t, n, h, Nx, Ny, Nxy) = a.T
+    (E1, E2, G12, nu12, Xt, Xc, Yt, Yc, S, Vf, rho, t, n, h, a1, a2, dT, Nx, Ny, Nxy) = a.T
     N_mag = np.sqrt(Nx ** 2 + Ny ** 2 + Nxy ** 2)
     return np.stack([np.log(E1), np.log(E2), np.log(G12), nu12, np.log(Xt), np.log(Xc),
-                     np.log(Yt), np.log(Yc), np.log(S), Vf, rho, t, n, np.log(h), Nx, Ny, Nxy,
+                     np.log(Yt), np.log(Yc), np.log(S), Vf, rho, t, n, np.log(h),
+                     a1 * 1e6, a2 * 1e6, dT, Nx, Ny, Nxy,
                      Nx / h, Ny / h, Nxy / h, np.log(np.maximum(N_mag, 1e-9))], axis=1)
 
 

@@ -1,62 +1,114 @@
 # Default experiment configuration (full run, ~10-25 min on a 6-12 core laptop CPU)
 seed: 42
-
 paths:
   dataset: data/laminate_dataset.csv.gz
   splits: data/splits.json
   example_dataset: data/example/laminate_dataset_sample.csv
   models: models
   results: results
-
 dataset:
-  n_configs: 10000          # laminate configurations (material + thickness + stacking)
-  n_load_cases: 4           # load cases per configuration -> 40,000 samples
-  allowed_angles: [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90]
+  n_configs: 10000
+  n_load_cases: 4
+  allowed_angles:
+  - 0
+  - 15
+  - -15
+  - 30
+  - -30
+  - 45
+  - -45
+  - 60
+  - -60
+  - 75
+  - -75
+  - 90
   min_plies: 4
-  max_plies: 24             # symmetric laminates, even ply counts
+  max_plies: 24
   balanced_fraction: 0.5
-  materials: null           # null -> all materials in the database
-  criterion: tsai_wu        # governing criterion for FPF / LPF / critical ply
-  stress_range: [20.0, 800.0]   # average laminate stress |N|/h [MPa], log-uniform
-  t_range: [0.10, 0.30]     # ply thickness [mm]
-  scatter: 0.03             # +-3 % batch scatter on moduli / strengths
-  n_workers: null           # null -> cpu_count - 1
-  split_fractions: [0.70, 0.15, 0.15]
-
+  materials: null
+  criterion: hashin
+  stress_range:
+  - 20.0
+  - 600.0
+  t_range:
+  - 0.1
+  - 0.3
+  scatter: 0.0
+  n_workers: null
+  split_fractions:
+  - 0.7
+  - 0.15
+  - 0.15
+  thermal: true
+  buckling_panel:
+  - 200.0
+  - 200.0
+  uncertainty: true
 training:
-  architectures: [mlp, resmlp, cnn, physics]
+  architectures:
+  - mlp
+  - resmlp
+  - cnn
+  - physics
   epochs: 150
   batch_size: 256
   lr: 0.002
-  weight_decay: 1.0e-4
+  weight_decay: 0.0001
   ply_loss_weight: 0.5
   patience: 30
   threads: 0
   model_kwargs:
-    mlp: {hidden: [512, 512, 512, 256], dropout: 0.05}
-    resmlp: {width: 384, n_blocks: 4, dropout: 0.05}
-    cnn: {channels: 96, kernel: 3, dilations: [1, 2, 4, 1], head_hidden: 256, dropout: 0.0}
-    physics: {width: 384, n_blocks: 4, dropout: 0.0}
+    mlp:
+      hidden:
+      - 512
+      - 512
+      - 512
+      - 256
+      dropout: 0.05
+    resmlp:
+      width: 384
+      n_blocks: 4
+      dropout: 0.05
+    cnn:
+      channels: 96
+      kernel: 3
+      dilations:
+      - 1
+      - 2
+      - 4
+      - 1
+      head_hidden: 256
+      dropout: 0.0
+    physics:
+      width: 384
+      n_blocks: 4
+      dropout: 0.0
   baselines: true
-  ensemble_size: 3          # networks per architecture, averaged at inference
-  parallel_jobs: 4          # networks trained simultaneously (threads split between them)
-  crit_loss_weight: 0.1     # cross-entropy on the critical-ply logits
-  crit_weight_beta: 4.0     # ply-loss weight boost for plies near the weakest ply ...
-  crit_weight_tau: 0.05     # ... within ~5 % of its strength ratio
-
+  ensemble_size: 3
+  parallel_jobs: 4
+  crit_loss_weight: 0.1
+  crit_weight_beta: 4.0
+  crit_weight_tau: 0.05
 optimization:
-  surrogate: best           # architecture driving the optimiser (best = best test score)
+  surrogate: best
   material: IM7/8552
-  load: [800.0, 300.0, 150.0]   # design load Nx, Ny, Nxy [N/mm]
-  allowed_angles: [0, 45, -45, 90]
+  load:
+  - 600.0
+  - 200.0
+  - 100.0
+  allowed_angles:
+  - 0
+  - 45
+  - -45
+  - 90
   min_plies: 4
   max_plies: 24
-  max_thickness: 3.2        # mm
-  max_displacement: 3.0     # mm, far-corner displacement of a 500 x 500 mm panel
+  max_thickness: 3.2
+  max_displacement: 3.0
   min_safety_factor: 1.5
   stiffness_metric: A11
   surrogate_margin: 0.05
-  balanced: false           # true -> require A16 = A26 = 0 (balanced laminate)
+  balanced: false
   pop_size: 160
   generations: 150
-  compare_with_clt_driven: true   # also run NSGA-II directly on the CLT solver
+  compare_with_clt_driven: true

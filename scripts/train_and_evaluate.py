@@ -25,20 +25,24 @@ import torch  # noqa: E402
 from laminate_surrogate import visualization as viz  # noqa: E402
 from laminate_surrogate.config import load_config, resolve  # noqa: E402
 from laminate_surrogate.evaluation import (critical_ply_metrics,  # noqa: E402
-                                           evaluate_predictions, fit_baselines, ply_metrics)
+                                           evaluate_predictions, fit_baselines,
+                                           ground_truth_consistency,
+                                           physics_consistency_metrics, ply_metrics)
 from laminate_surrogate.models import build_model  # noqa: E402
 from laminate_surrogate.preprocessing import Preprocessor  # noqa: E402
 from laminate_surrogate.training import (Surrogate, TrainConfig, model_dims,  # noqa: E402
                                          save_surrogate, train_member)
 
 KEY_PLOTS = {  # target -> (label, log axes, symlog)
-    "fi_max": ("max Tsai-Wu failure index", False, True),
+    "fi_max": ("max failure index (Hashin)", False, True),
+    "structural_sf": ("structural safety factor", True, False),
     "fpf_load": ("first-ply failure load [N/mm]", True, False),
     "safety_factor": ("safety factor", True, False),
     "lpf_load": ("last-ply failure load [N/mm]", True, False),
     "A11": ("A11 [N/mm]", True, False),
     "D11": ("D11 [N·mm]", True, False),
     "max_displacement": ("max displacement [mm]", True, False),
+    "buckling_load": ("buckling load [N/mm]", True, False),
 }
 
 
@@ -68,6 +72,7 @@ def main(argv=None):
     pre = Preprocessor(max_plies=cfg["dataset"]["max_plies"]).fit(d_tr)
     archs = args.archs or tc["architectures"]
     preds, histories, rows, ply_rows, timing = {}, {}, [], [], {}
+    sur_objs = {}
     n_ens = int(tc.get("ensemble_size", 1))
     n_par = int(tc.get("parallel_jobs", 1))
     threads = max(1, (os.cpu_count() or 2) // n_par) if n_par > 1 else tc.get("threads", 0)
@@ -113,7 +118,8 @@ def main(argv=None):
         if not args.eval_only:
             save_surrogate(model_dir / f"{arch}.pt", members, make_cfg(arch, 0), pre, hists)
         histories[arch] = hists[0]
-        for label, sur in ((arch, Surrogate(members, pre, arch)),
+        sur_objs[arch] = Surrogate(members, pre, arch)
+        for label, sur in ((arch, sur_objs[arch]),
                            (f"{arch} (single)", Surrogate(members[:1], pre, arch))):
             if label.endswith("(single)") and n_ens == 1:
                 continue
@@ -143,6 +149,7 @@ def main(argv=None):
     if tc.get("baselines", True) and not args.no_baselines:
         print("\n=== classical ML baselines ===")
         for name, b in fit_baselines(pre, d_tr, seed=cfg["seed"]).items():
+            sur_objs[name] = b
             t0 = time.perf_counter()
             p = b.predict(d_te)
             timing[name] = (time.perf_counter() - t0) / len(d_te)
@@ -152,19 +159,49 @@ def main(argv=None):
             rows.append(m.reset_index())
             ply_rows.append({"model": name, "inference_us_per_sample": 1e6 * timing[name]})
 
+    st = cfg["paths"].get("stress_test")
+    if st and resolve(st).exists():  # held-out hard cases (coupled / optimiser-found layups)
+        from laminate_surrogate.adaptive import stress_metrics
+        stress = pd.read_csv(resolve(st))
+        srows = [{"model": k, **stress_metrics(stress, s.predict(stress), pre.max_plies)}
+                 for k, s in sur_objs.items()]
+        sdf = pd.DataFrame(srows)
+        sdf.to_csv(res_dir / "stress_test_metrics.csv", index=False)
+        print("\nStress test (held-out coupled / optimiser-found layups)")
+        print(sdf.round(2).to_string(index=False), flush=True)
+
+    # ---------------------------------------------- physical-consistency table
+    pc_rows = [{"model": "ground truth (specimen CLT)",
+                **ground_truth_consistency(d_te, pre.max_plies)}]
+    for k, sobj in sur_objs.items():
+        pc_rows.append({"model": k, **physics_consistency_metrics(d_te, sobj, pre.max_plies,
+                                                                  pred=preds.get(k))})
+    pc = pd.DataFrame(pc_rows)
+    pc.to_csv(res_dir / "physics_consistency_metrics.csv", index=False)
+    print("\nPhysical-consistency metrics (test set)")
+    print(pc.round(3).to_string(index=False), flush=True)
+
     metrics = pd.concat(rows, ignore_index=True)
     metrics.to_csv(res_dir / "test_metrics.csv", index=False)
     pd.DataFrame(ply_rows).to_csv(res_dir / "model_summary.csv", index=False)
-    pivot = metrics.pivot(index="target", columns="model", values="R2_transformed")
-    pivot.to_csv(res_dir / "test_r2_transformed.csv")
-    print("\nTest R2 (transformed space: log / asinh) - unseen stacking sequences")
-    print(pivot.round(4).to_string())
-    print("\nTest R2 (physical units)")
-    print(metrics.pivot(index="target", columns="model", values="R2").round(4).to_string())
+    phys = metrics.pivot(index="target", columns="model", values="R2")
+    phys.to_csv(res_dir / "test_r2_physical.csv")
+    metrics.pivot(index="target", columns="model", values="R2_transformed").to_csv(
+        res_dir / "test_r2_transformed.csv")
+    rel = 100 * metrics.pivot(index="target", columns="model", values="median_rel_err")
+    rel.to_csv(res_dir / "test_median_rel_err_pct.csv")
+    print("\nTest R2 in physical units (primary metric) - unseen stacking sequences")
+    print(phys.round(4).to_string())
+    print("\nTest median relative error [%]")
+    print(rel.round(2).to_string())
 
     # ---------------------------------------------------------------- figures
     viz.plot_loss_curves(histories, fig_dir / "loss_curves.png")
-    viz.plot_model_comparison(metrics, list(KEY_PLOTS), fig_dir / "model_comparison_r2.png")
+    viz.plot_model_comparison(metrics, list(KEY_PLOTS), fig_dir / "model_comparison_r2.png",
+                              metric="R2")
+    viz.plot_model_comparison(metrics, list(KEY_PLOTS),
+                              fig_dir / "model_comparison_r2_transformed.png",
+                              metric="R2_transformed")
     for t, (label, log, symlog) in KEY_PLOTS.items():
         viz.plot_pred_vs_true(d_te[t].to_numpy(), {k: v[t] for k, v in preds.items()}, label,
                               log=log, symlog=symlog, path=fig_dir / f"pred_vs_true_{t}.png")
@@ -173,21 +210,24 @@ def main(argv=None):
 
     # generalisation breakdown of the best DL model
     best = max(archs, key=lambda a: metrics[(metrics.model == a) &
-                                             (metrics.target == "fpf_load")]["R2_transformed"].iloc[0])
+                                             (metrics.target == "structural_sf")]["R2"].iloc[0])
     br = []
     for key in ("material", "n_plies", "load_type"):
         for val, sub in d_te.groupby(key):
             idx = sub.index.to_numpy()
             pp = {k: v[idx] for k, v in preds[best].items() if np.ndim(v) == 1}
-            m = evaluate_predictions(sub, pp, ["fpf_load", "fi_max", "A11"])
+            m = evaluate_predictions(sub, pp, ["structural_sf", "fpf_load", "fi_max", "A11"])
             br.append({"by": key, "value": val, "n": len(sub),
+                       "structural_sf_median_rel_err": m.loc["structural_sf", "median_rel_err"],
+                       "structural_sf_R2": m.loc["structural_sf", "R2"],
                        "fpf_load_median_rel_err": m.loc["fpf_load", "median_rel_err"],
-                       "fpf_load_R2_log": m.loc["fpf_load", "R2_transformed"],
-                       "fi_max_R2_asinh": m.loc["fi_max", "R2_transformed"]})
+                       "fpf_load_R2": m.loc["fpf_load", "R2"],
+                       "fi_max_R2": m.loc["fi_max", "R2"]})
     pd.DataFrame(br).to_csv(res_dir / f"generalisation_breakdown_{best}.csv", index=False)
     with open(res_dir / "best_model.txt", "w") as f:
         f.write(best + "\n")
-    print(f"\nBest DL model on fpf_load: {best}. Results in {res_dir}")
+    print(f"\nBest DL model on structural safety factor (physical R2): {best}. "
+          f"Results in {res_dir}")
 
 
 if __name__ == "__main__":

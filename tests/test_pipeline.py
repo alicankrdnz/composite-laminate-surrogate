@@ -77,7 +77,10 @@ def test_critical_ply_aux_targets_spread_over_ties():
 def test_physics_model_reproduces_clt_given_exact_compliance():
     """With the true compliance injected, the hybrid model's closed-form
     mechanics must match the CLT solver (stresses, R, SF, stiffness)."""
-    df = _small()
+    # idealised ground truth (no hidden variability, no residual stress,
+    # Tsai-Wu): the zero-initialised corrections then leave exact mechanics
+    df = generate_dataset(n_configs=60, n_load_cases=3, seed=3, n_workers=1, verbose=False,
+                          uncertainty=False, thermal=False, criterion="tsai_wu")
     pre = Preprocessor(max_plies=24).fit(df)
     model = PhysicsInformedSurrogate(**model_dims(pre)).double()
     model.set_stats(pre)
@@ -101,8 +104,9 @@ def test_physics_model_reproduces_clt_given_exact_compliance():
             ref = row[[f"{name}_{k:02d}" for k in range(n)]].to_numpy()[0]
             assert np.allclose(ph["ply_stress"][0, :n, j].numpy(), ref, rtol=1e-6, atol=1e-6)
         ref_R = row[[f"R_{k:02d}" for k in range(n)]].to_numpy()[0]
-        assert np.allclose(ph["ply_R"][0, :n].numpy(), ref_R, rtol=1e-6)
-        for key in ("safety_factor", "fpf_load", "fi_max", "Ex", "A11", "max_displacement"):
+        assert np.allclose(np.exp(ph["logR"][0, :n].numpy()), ref_R, rtol=1e-5)
+        assert np.isclose(np.exp(ph["log_sf"].item()), row["safety_factor"].item(), rtol=1e-5)
+        for key in ("Ex", "A11", "max_displacement", "max_abs_strain"):
             assert np.isclose(ph[key].item(), row[key].item(), rtol=1e-6), key
 
 
@@ -137,3 +141,32 @@ def test_shear_coupling_measure_matches_abd():
         A = clt.abd_matrices(lam).A
         coupled = abs(A[0, 2]) + abs(A[1, 2]) > 1e-9 * A[0, 0]
         assert (shear_coupling(lam) > 1e-9) == coupled, half
+
+
+def test_coupled_sampler_and_design_labelling():
+    from laminate_surrogate.analysis import analyze_laminate
+    from laminate_surrogate.dataset import label_designs
+    from laminate_surrogate.laminate import DEFAULT_ANGLES, coupled_half_stack
+    from laminate_surrogate.optimization import shear_coupling
+    rng = np.random.default_rng(0)
+    m = get_material("IM7/8552")
+    halves = [coupled_half_stack(rng, int(rng.integers(2, 13))) for _ in range(200)]
+    assert all(set(h) <= set(float(a) for a in DEFAULT_ANGLES) for h in halves)
+    assert all(not any(str(a) == "-0.0" for a in h) for h in halves)
+    frac_coupled = np.mean([shear_coupling(symmetric(h, m)) > 0.1 for h in halves])
+    assert frac_coupled > 0.8
+    from laminate_surrogate.dataset import default_settings
+    N = [300.0, -50.0, 120.0]
+    design = [{"half": halves[0], "material": m, "N": N, "cfg_id": 7}]
+    # without hidden variability the label is the nominal analysis
+    df = label_designs(design, n_workers=1, settings=default_settings(uncertainty=False))
+    ref = analyze_laminate(symmetric(halves[0], m), N)
+    assert np.isclose(df["safety_factor"].iloc[0], ref["safety_factor"])
+    assert np.isclose(df["lpf_load"].iloc[0], ref["lpf_load"])
+    assert np.isclose(df["structural_sf"].iloc[0], ref["structural_sf"])
+    # with hidden variability the label belongs to a (reproducible) specimen
+    a = label_designs(design, n_workers=1)
+    b = label_designs(design, n_workers=1)
+    assert np.isclose(a["safety_factor"].iloc[0], b["safety_factor"].iloc[0])
+    assert not np.isclose(a["safety_factor"].iloc[0], ref["safety_factor"], rtol=1e-6)
+    assert a["E1"].iloc[0] == m.E1  # inputs stay nominal

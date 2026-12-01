@@ -67,8 +67,13 @@ def _loss(pred_s, pred_p, y, p, m, crit, w, cfg: TrainConfig):
 
 
 def train_model(cfg: TrainConfig, pre: Preprocessor, df_train: pd.DataFrame,
-                df_val: pd.DataFrame, verbose: bool = True, tag: str = ""):
-    """Train one network. Returns (model, history dict)."""
+                df_val: pd.DataFrame, verbose: bool = True, tag: str = "",
+                init_state: Optional[Dict] = None):
+    """Train one network. Returns (model, history dict).
+
+    ``init_state`` warm-starts from existing weights (fine-tuning); the
+    preprocessor must then be the one the weights were trained with.
+    """
     set_seed(cfg.seed)
     if cfg.threads:
         torch.set_num_threads(cfg.threads)
@@ -78,6 +83,8 @@ def train_model(cfg: TrainConfig, pre: Preprocessor, df_train: pd.DataFrame,
     model = build_model(cfg.arch, model_dims(pre), **cfg.model_kwargs)
     if hasattr(model, "set_stats"):
         model.set_stats(pre)
+    if init_state is not None:
+        model.load_state_dict(init_state)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=cfg.lr, total_steps=cfg.epochs * int(np.ceil(len(tr[0]) / cfg.batch_size)),
@@ -146,9 +153,16 @@ def train_member(job: Dict):
         split = json.load(f)
     d_tr = df.iloc[split["train"]].reset_index(drop=True)
     d_va = df.iloc[split["val"]].reset_index(drop=True)
-    pre = Preprocessor(max_plies=job["max_plies"]).fit(d_tr)
-    model, hist = train_model(cfg, pre, d_tr, d_va, verbose=True,
-                              tag=f"{cfg.arch} seed {cfg.seed}")
+    init_state = None
+    if job.get("init_checkpoint"):  # fine-tune member ``member`` of an ensemble
+        ck = torch.load(job["init_checkpoint"], map_location="cpu", weights_only=False)
+        pre = Preprocessor.from_state_dict(ck["preprocessor"])
+        init_state = ck["members"][job.get("member", 0)]
+    else:
+        pre = Preprocessor(max_plies=job["max_plies"]).fit(d_tr)
+    model, hist = train_model(cfg, pre, d_tr, d_va, verbose=job.get("verbose", True),
+                              tag=job.get("tag", f"{cfg.arch} seed {cfg.seed}"),
+                              init_state=init_state)
     return cfg.arch, cfg.seed, model.state_dict(), hist
 
 
@@ -214,6 +228,11 @@ class Surrogate:
         valid = np.arange(self.pre.max_plies)[None, :] < n_plies[:, None]
         for k, v in ply_pred.items():
             res[f"ply_{k}"] = np.where(valid, v, np.nan)
+        N_mag = np.sqrt(df["Nx"].to_numpy(float) ** 2 + df["Ny"].to_numpy(float) ** 2
+                        + df["Nxy"].to_numpy(float) ** 2)
+        if "buckling_load" in res:  # derived, consistent by construction
+            res["buckling_load_factor"] = res["buckling_load"] / np.maximum(N_mag, 1e-12)
+            res["structural_sf"] = np.minimum(res["safety_factor"], res["buckling_load_factor"])
         res["critical_ply"] = np.argmax(np.where(valid, yp[..., 4], -np.inf), axis=1)
         res["critical_ply_from_R"] = np.argmin(np.where(valid, ply_pred["R"], np.inf), axis=1)
         res["ply_min_R"] = np.min(np.where(valid, ply_pred["R"], np.inf), axis=1)
@@ -228,7 +247,7 @@ def design_frame(laminates: Sequence[Laminate], N: Sequence[float],
     for lam in laminates:
         m: Lamina = lam.material
         r = {k: getattr(m, k) for k in ("Vf", "E1", "E2", "G12", "nu12", "Xt", "Xc", "Yt",
-                                         "Yc", "S", "rho")}
+                                         "Yc", "S", "rho", "alpha1", "alpha2", "dT_cure")}
         r["t_ply"] = float(lam.thicknesses[0])
         r["n_plies"] = lam.n_plies
         r["thickness"] = lam.thickness

@@ -7,6 +7,7 @@ Design variables
 
 Objectives (all minimised internally)
     weight          areal mass [kg/m²]           (exact, geometry only)
+    (safety factor = structural SF = min(material first-ply failure, buckling))
     -stiffness      -A11 (or Ex, A22, ...)        (surrogate)
     -failure load   -first-ply-failure load       (surrogate)
     failure index   max Tsai-Wu failure index     (surrogate)
@@ -94,7 +95,7 @@ def surrogate_evaluator(surrogate) -> Callable:
             "stiffness": p[problem.stiffness_metric],
             "failure_load": p["fpf_load"],
             "failure_index": p["fi_max"],
-            "safety_factor": p["safety_factor"],
+            "safety_factor": p["structural_sf"],  # min(material FPF, buckling)
             "displacement": p["max_displacement"],
         }
     evaluate.is_surrogate = True
@@ -103,7 +104,8 @@ def surrogate_evaluator(surrogate) -> Callable:
 
 def clt_evaluator() -> Callable:
     def evaluate(problem: DesignProblem, lams: List[Laminate]) -> Dict[str, np.ndarray]:
-        rs = [analyze_laminate(l, problem.N, progressive=False) for l in lams]
+        rs = [analyze_laminate(l, problem.N, progressive=False, all_criteria=False)
+              for l in lams]
         stiff = {"A11": lambda r: r["A"][0, 0], "A22": lambda r: r["A"][1, 1],
                  "A66": lambda r: r["A"][2, 2], "Ex": lambda r: r["Ex"],
                  "Ey": lambda r: r["Ey"], "Gxy": lambda r: r["Gxy"],
@@ -115,7 +117,7 @@ def clt_evaluator() -> Callable:
             "stiffness": np.array([stiff(r) for r in rs]),
             "failure_load": np.array([r["fpf_load"] for r in rs]),
             "failure_index": np.array([r["fi_max"] for r in rs]),
-            "safety_factor": np.array([r["safety_factor"] for r in rs]),
+            "safety_factor": np.array([r["structural_sf"] for r in rs]),
             "displacement": np.array([r["max_displacement"] for r in rs]),
         }
     evaluate.is_surrogate = False

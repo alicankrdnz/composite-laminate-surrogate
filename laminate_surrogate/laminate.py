@@ -143,6 +143,46 @@ def random_half_stack(
     return out
 
 
+def coupled_half_stack(
+    rng: np.random.Generator,
+    n_half: int,
+    allowed_angles: Sequence[float] = DEFAULT_ANGLES,
+) -> List[float]:
+    """Half stack biased towards strong shear-extension coupling (A16, A26 ≠ 0).
+
+    Uniform random stacks almost never contain many off-axis plies of the same
+    sign, so these layups (which optimisers like to find) are rare in a purely
+    random dataset. Here 1-2 off-axis orientations of one sign are drawn,
+    optionally mixed with 0°/90° plies; a random fraction of the off-axis plies
+    may be flipped to -θ so that the whole range between fully coupled and
+    nearly balanced is covered. Plies are shuffled or kept in blocks.
+    """
+    allowed = [float(a) for a in allowed_angles]
+    off = sorted({abs(a) for a in allowed if not np.isclose(a % 90.0, 0.0)})
+    on = [a for a in allowed if np.isclose(a % 90.0, 0.0)]
+    if not off:
+        return random_half_stack(rng, n_half, allowed)
+    sign = rng.choice([-1.0, 1.0])
+    mags = rng.choice(off, size=min(len(off), int(rng.integers(1, 3))), replace=False)
+    pool = [sign * m for m in mags if sign * m in allowed] or [m for m in mags]
+    if on and rng.random() < 0.6:
+        pool += list(rng.choice(on, size=min(len(on), int(rng.integers(1, 3))), replace=False))
+    w = rng.dirichlet(np.ones(len(pool)))
+    half = [float(pool[i]) for i in rng.choice(len(pool), size=n_half, p=w)]
+    if not any(not np.isclose(a % 90.0, 0.0) for a in half):  # guarantee an off-axis ply
+        half[int(rng.integers(n_half))] = float(pool[0])
+    flip = rng.random() * 0.5 if rng.random() < 0.4 else 0.0
+    half = [(-a if (not np.isclose(a % 90.0, 0.0) and rng.random() < flip and -a in allowed)
+             else a) for a in half]
+    if rng.random() < 0.5:
+        rng.shuffle(half)
+    else:
+        half = sorted(half, key=lambda a: (abs(a), a))  # blocked plies
+        if rng.random() < 0.5:
+            half = half[::-1]
+    return half
+
+
 class LaminateGenerator:
     """Generates random, valid symmetric laminate configurations."""
 
