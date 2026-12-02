@@ -301,8 +301,9 @@ the sampled design space. Optimised designs must be verified with the solver. Se
 
 **alicankrdnz** · GitHub: [github.com/alicankrdnz](https://github.com/alicankrdnz)
 
-Issues and pull requests are welcome.
+Questions and feedback are welcome via GitHub issues.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+All rights reserved. The code, data and models are published for viewing only; any use,
+copying, modification or redistribution requires written permission. See [LICENSE](LICENSE).
