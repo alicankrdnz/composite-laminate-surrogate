@@ -99,7 +99,7 @@ def main(argv=None):
     if args.eval_only:
         results = []
         for a in archs:
-            ck = torch.load(model_dir / f"{a}.pt", map_location="cpu", weights_only=False)
+            ck = torch.load(model_dir / f"{a}.pt", map_location="cpu", weights_only=True)
             with open(model_dir / f"{a}.history.json") as f:
                 hs = json.load(f)
             results += [(a, j, sd, h) for j, (sd, h) in enumerate(zip(ck["members"], hs))]

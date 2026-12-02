@@ -156,7 +156,7 @@ def train_member(job: Dict):
     d_va = df.iloc[split["val"]].reset_index(drop=True)
     init_state = None
     if job.get("init_checkpoint"):  # fine-tune member ``member`` of an ensemble
-        ck = torch.load(job["init_checkpoint"], map_location="cpu", weights_only=False)
+        ck = torch.load(job["init_checkpoint"], map_location="cpu", weights_only=True)
         pre = Preprocessor.from_state_dict(ck["preprocessor"])
         init_state = ck["members"][job.get("member", 0)]
     else:
@@ -212,7 +212,7 @@ class Surrogate:
 
     @classmethod
     def load(cls, path) -> "Surrogate":
-        ck = torch.load(path, map_location="cpu", weights_only=False)
+        ck = torch.load(path, map_location="cpu", weights_only=True)
         pre = Preprocessor.from_state_dict(ck["preprocessor"])
         states = ck["members"] if "members" in ck else [ck["state_dict"]]
         models = []

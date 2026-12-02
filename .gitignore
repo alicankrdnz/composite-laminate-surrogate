@@ -9,3 +9,10 @@ models_default/
 data/*_default*
 data/adaptive/
 models/adaptive/
+
+# secrets (never commit)
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
