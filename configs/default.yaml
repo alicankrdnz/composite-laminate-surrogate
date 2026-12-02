@@ -1,11 +1,14 @@
-# Default experiment configuration (full run, ~10-25 min on a 6-12 core laptop CPU)
+# From-scratch experiment: generates its own random dataset, then trains and
+# evaluates (outputs kept apart from the thesis results in models/ and results/):
+#   python scripts/run_pipeline.py --config configs/default.yaml
+# Scripts run without --config use configs/thesis.yaml (shipped data and models).
 seed: 42
 paths:
-  dataset: data/laminate_dataset.csv.gz
-  splits: data/splits.json
-  example_dataset: data/example/laminate_dataset_sample.csv
-  models: models
-  results: results
+  dataset: data/laminate_dataset_default.csv.gz
+  splits: data/splits_default.json
+  example_dataset: results_default/laminate_dataset_sample.csv
+  models: models_default
+  results: results_default
 dataset:
   n_configs: 10000
   n_load_cases: 4

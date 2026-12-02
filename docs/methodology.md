@@ -98,8 +98,12 @@ Rayleigh–Ritz with `w = Σ W_mn sin(mπx/a) sin(nπy/b)`, 7 × 7 terms, Gauss�
 quadrature. The strain energy uses the full `D` matrix including `D16`, `D26`
 (bend–twist coupling, so the sign of the shear load matters); for unsymmetric
 specimens `D* = D − B A⁻¹ B`. The critical factor of the in-plane load is
-`λ_cr = 1 / max μ` with `−G(N) W = μ K W`; pure tension gives no buckling
-(buckling load capped at 10⁶ N/mm). Verified: isotropic square plate,
+`λ_cr = 1 / max μ` with `−G(N) W = μ K W`; a load with no compressive
+component cannot buckle the plate (`max μ ≤ 0`). The solver stores a sentinel
+10⁶ N/mm for such rows, but the sentinel is **never learned or scored as a
+value**: the models learn the inverse buckling load `1/N_cr ≥ 0`, which is
+exactly 0 for these rows (see §5), and the buckling-load metrics are computed
+only on rows that can buckle. Verified: isotropic square plate,
 uniaxial `N_cr = 4π²D/b²` (exact), specially orthotropic Navier solution
 (exact), shear coefficient 9.33 (literature 9.34).
 
@@ -145,30 +149,40 @@ sequences. A separate **stress test** (coupled layups and optimiser-found
 designs, all layups absent from the training data) measures robustness.
 
 **Adaptive sampling** (`adaptive.py`, `scripts/adaptive_sampling.py`).
-Random design problems are optimised with the current surrogate; the designs
-the optimiser reaches plus strongly coupled layups are labelled and the
-worst-predicted 70 % (+ 30 % random) are added to the training set (2 rounds ×
-6,000 rows). The selected designs/loads are relabelled with the current
-physics (`scripts/rebuild_thesis_data.py`).
+Run with the *same* ground truth as the final models (Hashin, residual
+stresses, buckling, hidden variability): a physics-informed ensemble is first
+trained on the random designs only (round 0). In each round, 30 random design
+problems are optimised with the current surrogate; the designs the optimiser
+reaches plus 4,000 strongly coupled layups are labelled with the solver, and
+the worst-predicted 70 % (+ 30 % random) of 6,000 rows are added
+(error score: log errors of SF, structural SF, FPF, LPF, displacement, A11,
+fi_max and the transformed inverse buckling load); the ensemble is fine-tuned
+and the next round searches with it (2 rounds). Test and stress-test designs
+are excluded from the candidates; new designs go 85/15 % to train/validation.
+Data pipeline: `rebuild_thesis_data.py` (relabel the random design set) →
+`adaptive_sampling.py` (augmented set v4) → `train_and_evaluate.py`.
 
 ## 5. Surrogate models (`laminate_surrogate/models.py`)
 
 Inputs (nominal only): per-ply `cos2θ, sin2θ, cos4θ, sin4θ`, mask, `z/h`, `t/t_ref`;
 scalars: log moduli and strengths, ν12, Vf, ρ, t, n, log h, α1, α2, ΔT, `N`,
-`N/h`, log|N|. Outputs: 16 scalar targets (incl. buckling load), 4 per-ply
-targets (σ1, σ2, τ12, log R) and a per-ply critical-ply logit. The structural
-SF is derived as `min(SF, buckling load / |N|)`.
+`N/h`, log|N|. Outputs: 16 scalar targets (incl. the inverse buckling load
+`q = 1/N_cr`, transformed as `log(1 + q · 100 N/mm)`; `q` is clipped at 0 when
+inverting), 4 per-ply targets (σ1, σ2, τ12, log R) and a per-ply critical-ply
+logit. Derived: `N_cr = 1/q` (∞ for `q = 0`), buckling factor `N_cr/|N|` and the
+structural SF `min(SF, N_cr/|N|)`.
 
 **Physical structure enforced by construction (all networks).**
 
 | quantity | construction | property |
 |---|---|---|
 | Ex, Ey, Gxy, A, D | load-free trunk (layup + material only) | load-independent |
-| FPF, LPF, buckling load | layup + load **direction** `N/|N|` only | invariant under N → cN |
+| FPF, LPF, 1/N_cr | layup + load **direction** `N/|N|` only | invariant under N → cN |
 | safety factor | `FPF / |N|` | exact identity |
 | max strain, displacement | `|N| · f(layup, direction)` | exactly linear in N |
 | LPF | `FPF · exp(softplus(·))` | `LPF ≥ FPF` always |
-| fi_max, ply stresses | full load input | affine in |N| (residual stresses) |
+| fi_max | `SF^(−k)`, `k = exp(g) ∈ [0.05, 20]` learned | `fi_max > 1 ⇔ SF < 1` (never "failed but safe") |
+| ply stresses | full load input | affine in |N| (residual stresses) |
 
 | model | idea |
 |---|---|
@@ -180,13 +194,17 @@ SF is derived as `min(SF, buckling load / |N|)`.
 **Physics-informed hybrid.** Learned, load-free: the in-plane compliance
 `a* = h E2 A⁻¹ = L Lᵀ` (Cholesky), a per-ply residual stress
 `σ_res,k = E2|α2 − α1||ΔT| · g(ply_k, laminate)` that depends on `|z|`
-(mid-plane symmetric by construction) and the bending stiffness. Closed form:
+(mid-plane symmetric by construction) and is projected onto self-equilibrated
+fields (rotated to laminate axes, thickness-weighted mean removed, rotated
+back), so `Σ σ_res,k t_k = 0` and, by symmetry, `Σ σ_res,k z_k t_k = 0` hold
+exactly, as for real cure stresses without external load; and the bending
+stiffness. Closed form:
 `ε⁰ = a* N/(h E2)`, ply strains and stresses, the **Tsai-Wu** strength ratio
 with residual stress (quadratic root). The ground truth uses Hashin, the
 specimen's `B ≠ 0` and hidden scatter, so the physics is only *approximate*:
 a learned, bounded correction `log R_k = log R_TW,k + δ_k(ply, laminate,
-direction)` closes the gap, and `fi_max` (a Hashin index) and the buckling load
-come from data heads. The model therefore does not replicate the data
+direction)` closes the gap; `fi_max` (a Hashin index, tied to the SF as in
+the table above) and the inverse buckling load come from data heads. The model therefore does not replicate the data
 generator (no circularity). A unit test checks that, for idealised data
 (no scatter, no residual stress, Tsai-Wu) and the true compliance, the
 zero-initialised model reproduces the solver exactly.
@@ -213,6 +231,15 @@ accuracy within 2 % / 5 % of the true minimum strength ratio.
 | `equilibrium_error_pct` | median `‖Σ σ_xy,k t_k − N‖ / ‖N‖` of predicted ply stresses (nominal angles / thicknesses) |
 | `load_scaling_drift_*_pct` | median `|y(2N)/y(N) − 1|` for A11, D11, FPF and LPF load |
 | `z_symmetry_error_MPa` | median mean `|σ_k − σ_(n−1−k)|` over symmetric ply pairs |
+| `fi_sf_inconsistency_rate` | % predictions with SF < 1 but fi_max < 1, or SF > 1 but fi_max > 1 |
+| `residual_force_MPa` | median `‖Σ σ_res,k t_k‖ / h` of the learned cure residual stresses (hybrid only) |
+
+What "by construction" covers: the zero-violation entries of the hybrid model
+are the properties listed in the tables above. The equilibrium of the *total*
+predicted ply stresses with the applied load is **not** exact (it holds in
+closed form for the learned compliance, but the learned compliance only
+approximates the specimen data), so `equilibrium_error_pct` is reported as an
+error, not as a guarantee.
 
 The ground truth itself is listed as a reference row: hidden misalignment and
 thickness variation make real specimens slightly unsymmetric and change the

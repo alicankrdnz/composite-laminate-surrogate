@@ -14,13 +14,17 @@ All models share the same multi-output interface::
 
 Physical structure enforced *by construction* in every architecture
     stiffness (Ex, Ey, Gxy, A, D)   load-free trunk only -> load-independent
-    FPF, LPF, buckling load         layup + load *direction* only -> invariant
+    FPF, LPF, 1/N_cr (buckling)     layup + load *direction* only -> invariant
                                     under proportional scaling N -> cN
     safety factor                   FPF / |N|              (exact identity)
     max strain, max displacement    |N| x f(layup, direction) (exactly linear)
     LPF                             FPF x exp(softplus(.)) >= FPF
-    fi_max, ply stresses            depend on the load magnitude (residual
+    fi_max                          SF^(-k), k = exp(g) > 0  -> fi_max > 1 exactly
+                                    when SF < 1 (no "failed but safe" output)
+    ply stresses                    depend on the load magnitude (residual
                                     stresses make them affine in |N|)
+The buckling output is the inverse buckling load 1/N_cr >= 0, which is exactly
+0 for loads that cannot buckle the plate (no artificial cap value).
 """
 
 from __future__ import annotations
@@ -31,11 +35,46 @@ import torch
 from torch import nn
 
 STIFFNESS_TARGETS = ("Ex", "Ey", "Gxy", "A11", "A22", "A66", "D11", "D22", "D66")
-DIRECTION_TARGETS = ("fpf_load", "lpf_load", "buckling_load", "max_abs_strain",
+DIRECTION_TARGETS = ("fpf_load", "lpf_load", "buckling_inv", "max_abs_strain",
                      "max_displacement")
 LOAD_FEATURES = ("Nx", "Ny", "Nxy", "sx_avg", "sy_avg", "sxy_avg", "log_N_mag")
 THERMAL_FEATURES = ("alpha1_e6", "alpha2_e6", "dT_cure")
-N_DIR_OUT = 5  # fpf, lpf logit, buckling, unit strain, unit displacement
+N_DIR_OUT = 5  # fpf, lpf logit, inverse buckling load, unit strain, unit displacement
+FI_EXP_RANGE = 3.0  # k = exp(3 tanh(g / 3)) in [0.05, 20]; data: 0.07 ... 10.7
+
+
+def fi_exponent(g: torch.Tensor) -> torch.Tensor:
+    """k = exp(3 tanh(g / 3)) in [0.05, 20]."""
+    return torch.exp(FI_EXP_RANGE * torch.tanh(g / FI_EXP_RANGE))
+
+
+def fi_from_sf(log_sf: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
+    """log fi_max = -k log SF with k = exp(g) > 0 learned: fi_max and SF always
+    agree on failure (fi > 1 <=> SF < 1, fi = 1 <=> SF = 1). Ensembles average
+    k and log SF and apply the same relation (training.Surrogate.predict)."""
+    return -fi_exponent(g) * log_sf
+
+
+def project_self_equilibrated(res: torch.Tensor, c2: torch.Tensor, s2: torch.Tensor,
+                              w: torch.Tensor) -> torch.Tensor:
+    """Remove the net in-plane force of per-ply residual stresses.
+
+    res (B, L, 3) material-axis stresses, c2/s2 = cos 2θ / sin 2θ, w (B, L) ply
+    thickness weights (0 on empty slots). Stresses are rotated to laminate axes,
+    the thickness-weighted mean is subtracted (sum_k sigma_k t_k = 0, i.e. N_res = 0)
+    and rotated back. For mid-plane symmetric fields M_res = 0 holds as well, and
+    a field that is already self-equilibrated is left unchanged."""
+    r1, r2, rt = res[..., 0], res[..., 1], res[..., 2]
+    hm, hd = 0.5 * (r1 + r2), 0.5 * (r1 - r2)
+    sx, sy, txy = hm + hd * c2 - rt * s2, hm - hd * c2 + rt * s2, hd * s2 + rt * c2
+    W = w.sum(1, keepdim=True).clamp(min=1e-12)
+    sx = sx - (sx * w).sum(1, keepdim=True) / W
+    sy = sy - (sy * w).sum(1, keepdim=True) / W
+    txy = txy - (txy * w).sum(1, keepdim=True) / W
+    gm, gd = 0.5 * (sx + sy), 0.5 * (sx - sy)
+    out = torch.stack([gm + gd * c2 + txy * s2, gm - gd * c2 - txy * s2,
+                       -gd * s2 + txy * c2], -1)
+    return out * (w > 0).unsqueeze(-1).to(out.dtype)
 
 
 def _mlp(sizes: Sequence[int], dropout: float = 0.0, act=nn.SiLU) -> nn.Sequential:
@@ -92,10 +131,10 @@ class _ConsistentOutputs(nn.Module):
         i = self.t[name]
         return col * self.y_std[i] + self.y_mean[i]
 
-    def assemble(self, stiff: torch.Tensor, dirout: torch.Tensor, fi_std: torch.Tensor,
+    def assemble(self, stiff: torch.Tensor, dirout: torch.Tensor, fi_g: torch.Tensor,
                  sc: torch.Tensor) -> torch.Tensor:
         """stiff (B, 9), dirout (B, 5) from layup + load direction only,
-        fi_std (B,) for the failure index; returns (B, T)."""
+        fi_g (B,) log-exponent of fi_max = SF^-k; returns (B, T)."""
         cols = [None] * len(self.target_names)
         for j, i in enumerate(self.stiff_out):
             cols[i] = stiff[:, j]
@@ -105,12 +144,13 @@ class _ConsistentOutputs(nn.Module):
         log_lpf = log_fpf + nn.functional.softplus(dirout[:, 1])
         cols[self.t["fpf_load"]] = dirout[:, 0]
         cols[self.t["lpf_load"]] = self._std("lpf_load", log_lpf)
-        cols[self.t["buckling_load"]] = dirout[:, 2]
+        cols[self.t["buckling_inv"]] = dirout[:, 2]
         cols[self.t["safety_factor"]] = self._std("safety_factor", log_fpf - log_N)
         for j, name in ((3, "max_abs_strain"), (4, "max_displacement")):
             unit = self._unstd(name, dirout[:, j]) - logN_mean  # log(value / |N|)
             cols[self.t[name]] = self._std(name, unit + log_N)
-        cols[self.t["fi_max"]] = fi_std
+        self.last_fi_k = fi_exponent(fi_g).detach()
+        cols[self.t["fi_max"]] = self._std("fi_max", fi_from_sf(log_fpf - log_N, fi_g))
         return torch.stack(cols, 1)
 
 
@@ -255,7 +295,8 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
     Learned, load-free (linear elasticity):
         * in-plane compliance a* = h E2 A^-1 = L L^T (Cholesky, positive diagonal)
         * per-ply cure residual stress sigma_res,k = s_th * g(ply_k, laminate),
-          s_th = E2 |alpha2 - alpha1| |dT|; g uses |z| so it is mid-plane symmetric
+          s_th = E2 |alpha2 - alpha1| |dT|; g uses |z| so it is mid-plane symmetric,
+          and it is projected to be self-equilibrated (N_res = M_res = 0)
         * bending stiffness D11, D22, D66 (data head)
     Closed form (re-implemented here, the solver is never called):
         eps0 = a* N / (h E2)  (kappa = 0)  ->  ply strains (double-angle rotation)
@@ -265,9 +306,9 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
     Learned corrections (the ground truth uses Hashin, residual stresses and
     hidden manufacturing variability, which this physics does not reproduce):
         log R_k = log R_TW,k + delta_k(ply_k, laminate, load direction)
-        fi_max  from a data head (Hashin index)
+        fi_max = SF^(-k), k > 0 from a data head  -> agrees with SF on failure
         LPF = FPF exp(softplus(h(layup, direction)))   -> >= FPF, scale invariant
-        buckling load from a data head on (layup, direction)
+        inverse buckling load 1/N_cr from a data head on (layup, direction)
     SF = min_k R_k, FPF = SF |N|, critical ply = argmin_k R_k.
     """
 
@@ -290,7 +331,7 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         self.corr_net = nn.Sequential(_mlp([c_ply + 64 + 3, ply_hidden, ply_hidden]),
                                       nn.Linear(ply_hidden, 1))
         self.dir_net = _mlp([width + 3, 256, 256])
-        self.head_dir = nn.Linear(256, 2)  # lpf logit, buckling
+        self.head_dir = nn.Linear(256, 2)  # lpf logit, inverse buckling load
         self.fi_net = _mlp([width + len(self.load_idx) + 1, 256, 256])
         self.head_fi = nn.Linear(256, 1)
         for lin in (self.head_compliance, self.res_net[-1], self.corr_net[-1]):
@@ -337,6 +378,7 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         th_n = sc[:, self.th_idx].unsqueeze(1).expand(-1, L, -1)
         s_th = (E2 * (a2 - a1).abs() * dT.abs()).clamp(min=1e-3)[:, None, None]
         res = s_th * self.res_net(torch.cat([pf, ctx, th_n], -1))
+        res = project_self_equilibrated(res, c2, s2, mask * ply[..., 6])
         r1, r2, rt = res[..., 0], res[..., 1], res[..., 2]
 
         # Tsai-Wu with residual stress: a R^2 + b R + c = 0 (only N is scaled)
@@ -387,9 +429,11 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         cols[self.t["fpf_load"]] = self._std("fpf_load", log_fpf)
         cols[self.t["lpf_load"]] = self._std(
             "lpf_load", log_fpf + nn.functional.softplus(dir_out[:, 0]))
-        cols[self.t["buckling_load"]] = dir_out[:, 1]
-        cols[self.t["fi_max"]] = self.head_fi(self.fi_net(
+        cols[self.t["buckling_inv"]] = dir_out[:, 1]
+        g = self.head_fi(self.fi_net(
             torch.cat([z, sc[:, self.load_idx], -ph["log_sf"].unsqueeze(1)], 1)))[:, 0]
+        self.last_fi_k = fi_exponent(g).detach()
+        cols[self.t["fi_max"]] = self._std("fi_max", fi_from_sf(ph["log_sf"], g))
         y_s = torch.stack(cols, 1)
         s = torch.asinh(ph["ply_stress"] / self.STRESS_REF)
         p = torch.cat([s, ph["logR"].unsqueeze(-1)], -1)

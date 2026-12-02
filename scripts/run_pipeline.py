@@ -2,7 +2,8 @@
 dataset -> training & evaluation -> example validation & speed-up -> optimisation.
 
 Usage:
-    python scripts/run_pipeline.py                         # full run (configs/default.yaml)
+    python scripts/run_pipeline.py --config configs/default.yaml  # from scratch (new data)
+    python scripts/run_pipeline.py --skip-dataset          # thesis data (configs/thesis.yaml)
     python scripts/run_pipeline.py --config configs/quick.yaml   # smoke test
 """
 

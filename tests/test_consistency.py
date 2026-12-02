@@ -97,3 +97,82 @@ def test_surrogate_proportional_load_scaling_invariance():
         for k in ("max_abs_strain", "max_displacement"):
             assert np.allclose(p2[k], 2 * p1[k], rtol=1e-4), (name, k)
         assert np.all(p1["structural_sf"] <= p1["safety_factor"] * (1 + 1e-9))
+
+
+def _random_heads(model, seed=0):
+    """Untrained models with non-trivial outputs everywhere (zero-initialised
+    correction heads re-drawn at random)."""
+    g = torch.Generator().manual_seed(seed)
+    with torch.no_grad():
+        for p in model.parameters():
+            if p.abs().sum() == 0:
+                p.copy_(0.3 * torch.randn(p.shape, generator=g))
+
+
+def test_failure_index_agrees_with_safety_factor():
+    """No architecture can report 'failed' (SF < 1) and 'safe' (fi_max < 1) at once."""
+    from laminate_surrogate.evaluation import fi_sf_inconsistency_rate
+    from laminate_surrogate.training import Surrogate
+    df = _small()
+    pre = Preprocessor(max_plies=24).fit(df)
+    torch.manual_seed(3)
+    for name, cls in ARCHITECTURES.items():
+        model = cls(**model_dims(pre))
+        model.set_stats(pre)
+        _random_heads(model)
+        for c in (0.2, 1.0, 5.0):  # covers SF on both sides of 1
+            from laminate_surrogate.evaluation import _scaled
+            p = Surrogate(model, pre, name).predict(_scaled(df, c))
+            assert fi_sf_inconsistency_rate(p["safety_factor"], p["fi_max"]) == 0.0, (name, c)
+    assert fi_sf_inconsistency_rate(df["safety_factor"], df["fi_max"]) == 0.0
+    # ensembles (members disagreeing on SF) keep the relation as well
+    from laminate_surrogate.evaluation import _scaled
+    members = []
+    for seed in (5, 6, 7):
+        m = ARCHITECTURES["physics"](**model_dims(pre))
+        m.set_stats(pre)
+        _random_heads(m, seed)
+        members.append(m)
+    for c in (0.5, 1.0, 2.0):
+        p = Surrogate(members, pre, "physics").predict(_scaled(df, c))
+        assert fi_sf_inconsistency_rate(p["safety_factor"], p["fi_max"]) == 0.0, c
+
+
+def test_learned_residual_stress_is_self_equilibrated():
+    from laminate_surrogate.evaluation import residual_force_MPa, z_symmetry_error
+    from laminate_surrogate.models import PhysicsInformedSurrogate, project_self_equilibrated
+    from laminate_surrogate.training import Surrogate
+    df = _small()
+    pre = Preprocessor(max_plies=24).fit(df)
+    model = PhysicsInformedSurrogate(**model_dims(pre))
+    model.set_stats(pre)
+    _random_heads(model, 1)
+    res = Surrogate(model, pre, "physics").residual_stress(df)
+    assert np.abs(res).max() > 1.0  # non-trivial field
+    assert np.median(residual_force_MPa(df, res)) < 1e-3
+    assert residual_force_MPa(df, res).max() < 1e-2
+    n = 24
+    z = np.array([[(k + 0.5) / m - 0.5 if k < m else 0 for k in range(n)]
+                  for m in df["n_plies"].to_numpy(int)])
+    assert np.all(z_symmetry_error(df, res[..., 0], res[..., 1], res[..., 2]) < 1e-3)
+    # an already self-equilibrated field is left unchanged
+    ply, _ = pre.transform_inputs(df)
+    a = torch.from_numpy(ply).double()
+    w = a[..., 4] * a[..., 6]
+    r0 = torch.from_numpy(res).double()
+    r1 = project_self_equilibrated(r0, a[..., 0], a[..., 1], w)
+    assert torch.allclose(r0, r1, atol=1e-4)
+
+
+def test_inverse_buckling_target():
+    from laminate_surrogate.preprocessing import (BUCKLING_CAP, _fwd, _inv, buckling_inv,
+                                                  derive_buckling)
+    b = np.array([12.0, 350.0, 9.9e5, BUCKLING_CAP])
+    q = buckling_inv(b)
+    assert np.allclose(q[:3], 1 / b[:3]) and q[3] == 0.0
+    assert np.allclose(_inv(_fwd(q, "inv"), "inv"), q)
+    assert _inv(np.array([-0.5]), "inv")[0] == 0.0  # never negative
+    res = {"buckling_inv": q, "safety_factor": np.full(4, 2.0)}
+    derive_buckling(res, np.full(4, 100.0))
+    assert np.isinf(res["buckling_load"][3]) and np.allclose(res["buckling_load"][:3], b[:3])
+    assert np.allclose(res["structural_sf"], np.minimum(2.0, b / 100.0))

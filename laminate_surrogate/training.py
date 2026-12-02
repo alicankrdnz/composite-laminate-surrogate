@@ -16,7 +16,8 @@ from torch import nn
 from .laminate import Laminate
 from .materials import Lamina
 from .models import build_model, count_parameters
-from .preprocessing import PLY_CHANNELS, PLY_TARGETS, SCALAR_FEATURES, Preprocessor
+from .preprocessing import (PLY_CHANNELS, PLY_TARGETS, SCALAR_FEATURES, Preprocessor,
+                            derive_buckling)
 
 
 def set_seed(seed: int) -> None:
@@ -198,6 +199,17 @@ class Surrogate:
     def model(self) -> nn.Module:
         return self.models[0]
 
+    def residual_stress(self, df: pd.DataFrame) -> Optional[np.ndarray]:
+        """Learned cure residual ply stresses (B, L, 3) [MPa] of the hybrid
+        model (ensemble mean), None for models without explicit residual stress."""
+        if not hasattr(self.models[0], "physics"):
+            return None
+        ply, sc = self.pre.transform_inputs(df)
+        with torch.no_grad():
+            a, b = torch.from_numpy(ply), torch.from_numpy(sc)
+            r = torch.stack([m.physics(a, b)["ply_stress_residual"] for m in self.models])
+        return r.mean(0).numpy()
+
     @classmethod
     def load(cls, path) -> "Surrogate":
         ck = torch.load(path, map_location="cpu", weights_only=False)
@@ -214,15 +226,19 @@ class Surrogate:
     def predict(self, df: pd.DataFrame, batch_size: int = 8192) -> Dict[str, np.ndarray]:
         """Predict all targets for rows of ``df`` (only input columns are used)."""
         ply, sc = self.pre.transform_inputs(df)
-        outs_s, outs_p = [], []
+        outs_s, outs_p, outs_k = [], [], []
         for i in range(0, len(df), batch_size):
             a = torch.from_numpy(ply[i:i + batch_size])
             b = torch.from_numpy(sc[i:i + batch_size])
             preds = [m(a, b) for m in self.models]
             outs_s.append(torch.stack([p[0] for p in preds]).mean(0).numpy())
             outs_p.append(torch.stack([p[1] for p in preds]).mean(0).numpy())
+            if all(getattr(m, "last_fi_k", None) is not None for m in self.models):
+                outs_k.append(torch.stack([m.last_fi_k for m in self.models]).mean(0).numpy())
         ys, yp = np.concatenate(outs_s), np.concatenate(outs_p)
         res = self.pre.inverse_scalar(ys)
+        if outs_k:  # ensemble: same fi = SF^-k relation as every member (mean k, mean log SF)
+            res["fi_max"] = np.exp(-np.concatenate(outs_k) * np.log(res["safety_factor"]))
         ply_pred = self.pre.inverse_ply(yp[..., :4])
         n_plies = df["n_plies"].to_numpy(int)
         valid = np.arange(self.pre.max_plies)[None, :] < n_plies[:, None]
@@ -230,9 +246,8 @@ class Surrogate:
             res[f"ply_{k}"] = np.where(valid, v, np.nan)
         N_mag = np.sqrt(df["Nx"].to_numpy(float) ** 2 + df["Ny"].to_numpy(float) ** 2
                         + df["Nxy"].to_numpy(float) ** 2)
-        if "buckling_load" in res:  # derived, consistent by construction
-            res["buckling_load_factor"] = res["buckling_load"] / np.maximum(N_mag, 1e-12)
-            res["structural_sf"] = np.minimum(res["safety_factor"], res["buckling_load_factor"])
+        if "buckling_inv" in res:  # derived, consistent by construction
+            derive_buckling(res, N_mag)
         res["critical_ply"] = np.argmax(np.where(valid, yp[..., 4], -np.inf), axis=1)
         res["critical_ply_from_R"] = np.argmin(np.where(valid, ply_pred["R"], np.inf), axis=1)
         res["ply_min_R"] = np.min(np.where(valid, ply_pred["R"], np.inf), axis=1)

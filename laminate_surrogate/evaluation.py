@@ -12,7 +12,8 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.multioutput import MultiOutputRegressor
 
-from .preprocessing import SCALAR_TARGETS, Preprocessor, _fwd
+from .preprocessing import (BUCKLING_CAP, SCALAR_TARGETS, Preprocessor, _fwd, derive_buckling,
+                            target_values)
 
 
 # ---------------------------------------------------------------------------
@@ -41,10 +42,8 @@ class BaselineSurrogate:
     def predict(self, df: pd.DataFrame) -> Dict[str, np.ndarray]:
         y = self.est.predict(self.pre.flat_inputs(df))
         res = self.pre.inverse_scalar(y)
-        if "buckling_load" in res:
-            N_mag = np.linalg.norm(df[["Nx", "Ny", "Nxy"]].to_numpy(float), axis=1)
-            res["buckling_load_factor"] = res["buckling_load"] / np.maximum(N_mag, 1e-12)
-            res["structural_sf"] = np.minimum(res["safety_factor"], res["buckling_load_factor"])
+        if "buckling_inv" in res:
+            derive_buckling(res, np.linalg.norm(df[["Nx", "Ny", "Nxy"]].to_numpy(float), axis=1))
         return res
 
 
@@ -71,7 +70,8 @@ def regression_metrics(y_true: np.ndarray, y_pred: np.ndarray, kind: str) -> Dic
     yt, yp = np.asarray(y_true, float), np.asarray(y_pred, float)
     ok = np.isfinite(yt) & np.isfinite(yp)
     yt, yp = yt[ok], yp[ok]
-    rel = np.abs(yp - yt) / np.maximum(np.abs(yt), 1e-12)
+    nz = yt != 0  # relative errors are undefined where the true value is 0
+    rel = np.abs(yp[nz] - yt[nz]) / np.abs(yt[nz])
     out = {
         "R2": r2_score(yt, yp),
         "MAE": mean_absolute_error(yt, yp),
@@ -88,14 +88,40 @@ def evaluate_predictions(df: pd.DataFrame, pred: Dict[str, np.ndarray],
     """Per-target metrics; physical-unit R2 / MAE / RMSE / relative errors are
     the primary metrics, R2_transformed (log / asinh space) is secondary."""
     kinds = {**SCALAR_TARGETS, **DERIVED_TARGETS}
-    targets = targets or [t for t in kinds if t in df.columns]
+    targets = targets or [t for t in kinds if t in df.columns or t == "buckling_inv"]
+    buckled = buckled_rows(df)
     rows = []
     for t in targets:
-        if t not in pred or t not in df.columns:
+        if t not in pred or (t not in df.columns and t != "buckling_inv"):
             continue
-        m = regression_metrics(df[t].to_numpy(float), pred[t], kinds[t])
-        rows.append({"target": t, **m})
+        yt, yp = target_values(df, t), np.asarray(pred[t], float)
+        if t in BUCKLED_ONLY:
+            # only plates that can buckle have a finite N_cr; a prediction of
+            # "cannot buckle" (inf) is scored as the solver's sentinel value
+            yt, yp = yt[buckled], np.where(np.isfinite(yp[buckled]), yp[buckled],
+                                           BUCKLING_CAP / np.maximum(_n_mag(df)[buckled], 1e-12)
+                                           if t == "buckling_load_factor" else BUCKLING_CAP)
+        m = regression_metrics(yt, yp, kinds[t])
+        rows.append({"target": t, "n": int(len(yt)), **m})
+    if "buckling_load" in pred and "governing_mode" in df and (targets is None
+                                                             or "buckling_load" in targets):
+        # design-relevant subset: rows whose structural SF is governed by buckling
+        gov = df["governing_mode"].to_numpy() == "buckling"
+        if gov.any():
+            yp = np.asarray(pred["buckling_load"], float)[gov]
+            m = regression_metrics(df["buckling_load"].to_numpy(float)[gov],
+                                   np.where(np.isfinite(yp), yp, BUCKLING_CAP), "log")
+            rows.append({"target": "buckling_load_governing", "n": int(gov.sum()), **m})
     return pd.DataFrame(rows).set_index("target")
+
+
+def _n_mag(df: pd.DataFrame) -> np.ndarray:
+    return np.linalg.norm(df[["Nx", "Ny", "Nxy"]].to_numpy(float), axis=1)
+
+
+def buckled_rows(df: pd.DataFrame) -> np.ndarray:
+    """Rows whose load can buckle the plate (finite N_cr in the ground truth)."""
+    return df["buckling_load"].to_numpy(float) < BUCKLING_CAP * (1 - 1e-9)
 
 
 def ply_metrics(df: pd.DataFrame, pred: Dict[str, np.ndarray], max_plies: int = 24) -> Dict:
@@ -163,7 +189,9 @@ def time_function(fn, n_repeat: int = 3) -> float:
 # ---------------------------------------------------------------------------
 # Physical-consistency metrics (thesis comparison: data-driven vs. hybrid)
 # ---------------------------------------------------------------------------
-DERIVED_TARGETS = {"structural_sf": "log", "buckling_load_factor": "log"}
+DERIVED_TARGETS = {"structural_sf": "log", "buckling_load": "log", "buckling_load_factor": "log"}
+# evaluated only on rows that can buckle (the "no buckling" sentinel is not a value)
+BUCKLED_ONLY = ("buckling_load", "buckling_load_factor")
 
 
 def _ply_global_stress(df: pd.DataFrame, s1, s2, t12, max_plies: int):
@@ -214,6 +242,10 @@ def physics_consistency_metrics(df: pd.DataFrame, model, max_plies: int = 24,
     load_scaling_drift_*_pct   median |y(2N) / y(N) - 1| [%] for quantities that
                                must not depend on the load magnitude
     z_symmetry_error_MPa       median mean |sigma_k - sigma_(n-1-k)| (ply models)
+    fi_sf_inconsistency_rate   % rows where fi_max and SF disagree on failure
+                               (SF < 1 but fi_max < 1, or SF > 1 but fi_max > 1)
+    residual_force_MPa         median ||sum_k sigma_res,k t_k|| / h [MPa] of the
+                               learned cure residual stresses (models that have them)
     """
     p = model.predict(df) if pred is None else pred
     p2 = model.predict(_scaled(df, 2.0))
@@ -227,7 +259,11 @@ def physics_consistency_metrics(df: pd.DataFrame, model, max_plies: int = 24,
             | (p["Gxy"] > p["A66"] / h * tol))),
         "sf_fpf_inconsistency_pct": 100 * float(np.median(
             np.abs(p["fpf_load"] - p["safety_factor"] * N_mag) / np.maximum(p["fpf_load"], 1e-12))),
+        "fi_sf_inconsistency_rate": fi_sf_inconsistency_rate(p["safety_factor"], p["fi_max"]),
     }
+    res = model.residual_stress(df) if hasattr(model, "residual_stress") else None
+    out["residual_force_MPa"] = (float(np.median(residual_force_MPa(df, res, max_plies)))
+                                 if res is not None else np.nan)
     drifts = []
     for k in ("A11", "D11", "fpf_load", "lpf_load"):
         v = 100 * float(np.median(np.abs(p2[k] / p[k] - 1)))
@@ -245,6 +281,24 @@ def physics_consistency_metrics(df: pd.DataFrame, model, max_plies: int = 24,
     return out
 
 
+def fi_sf_inconsistency_rate(sf: np.ndarray, fi: np.ndarray, tol: float = 1e-6) -> float:
+    """% rows where the failure index and the safety factor disagree on failure."""
+    sf, fi = np.asarray(sf, float), np.asarray(fi, float)
+    bad = ((sf < 1 - tol) & (fi < 1 - tol)) | ((sf > 1 + tol) & (fi > 1 + tol))
+    return 100 * float(np.mean(bad))
+
+
+def residual_force_MPa(df: pd.DataFrame, res: np.ndarray, max_plies: int = 24) -> np.ndarray:
+    """||sum_k sigma_res,k t_k|| / h [MPa] per row (0 for a self-equilibrated field)."""
+    n = df["n_plies"].to_numpy(int)
+    valid = np.arange(max_plies)[None, :] < n[:, None]
+    r = np.where(valid[..., None], res[:, :max_plies], np.nan)
+    sx, sy, txy = _ply_global_stress(df, r[..., 0], r[..., 1], r[..., 2], max_plies)
+    t = df["t_ply"].to_numpy(float)[:, None]
+    F = np.stack([np.nansum(sx * t, 1), np.nansum(sy * t, 1), np.nansum(txy * t, 1)], 1)
+    return np.linalg.norm(F, axis=1) / (n * df["t_ply"].to_numpy(float))
+
+
 def ground_truth_consistency(df: pd.DataFrame, max_plies: int = 24) -> Dict[str, float]:
     """Reference values of the ply-level metrics for the ground truth itself
     (non-zero because hidden specimen thicknesses / angles differ from nominal)."""
@@ -254,5 +308,6 @@ def ground_truth_consistency(df: pd.DataFrame, max_plies: int = 24) -> Dict[str,
                                                                           max_plies))),
             "z_symmetry_error_MPa": float(np.median(z_symmetry_error(df, s1, s2, t12))),
             "lpf_lt_fpf_rate": 100 * float(np.mean(df["lpf_load"] < df["fpf_load"] * (1 - 1e-9))),
+            "fi_sf_inconsistency_rate": fi_sf_inconsistency_rate(df["safety_factor"], df["fi_max"]),
             "voigt_violation_rate": 100 * float(np.mean(
                 df["Ex"] > df["A11"] / df.get("act_thickness", df["thickness"]) * (1 + 1e-6)))}

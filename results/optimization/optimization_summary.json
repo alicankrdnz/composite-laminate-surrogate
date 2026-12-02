@@ -1,18 +1,18 @@
 {
  "n_evaluations": 24160,
- "runtime_s": 16.83828469999571,
+ "runtime_s": 16.129471500000363,
  "n_pareto": 160,
- "n_feasible_after_clt": 129,
+ "n_feasible_after_clt": 122,
  "mean_abs_rel_err_pct": {
-  "stiffness_rel_err": 2.0678902454574053,
-  "failure_load_rel_err": 7.689495040645503,
-  "failure_index_rel_err": 14.050735065139039,
-  "safety_factor_rel_err": 7.689495143127542,
-  "displacement_rel_err": 19.084070354083714
+  "stiffness_rel_err": 2.1245138546146465,
+  "failure_load_rel_err": 45.59336396378505,
+  "failure_index_rel_err": 31.292909870449442,
+  "safety_factor_rel_err": 45.59342804709757,
+  "displacement_rel_err": 8.801318699021877
  },
- "clt_driven_runtime_s": 51.85630750000564,
+ "clt_driven_runtime_s": 91.08834999999999,
  "clt_driven_n_pareto": 160,
- "optimizer_speedup": 3.0796668677314174,
- "lightest_feasible_surrogate_run_kg_m2": 4.113400000000001,
+ "optimizer_speedup": 5.647323906427928,
+ "lightest_feasible_surrogate_run_kg_m2": 3.702060000000001,
  "lightest_feasible_clt_run_kg_m2": 3.2907200000000003
 }

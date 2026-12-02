@@ -24,6 +24,7 @@ from laminate_surrogate.config import load_config, resolve  # noqa: E402
 from laminate_surrogate.failure import CRITERIA, failure_envelope  # noqa: E402
 from laminate_surrogate.laminate import Laminate, symmetric  # noqa: E402
 from laminate_surrogate.materials import get_material, material_at_vf  # noqa: E402
+from laminate_surrogate.preprocessing import BUCKLING_CAP  # noqa: E402
 from laminate_surrogate.training import Surrogate, design_frame  # noqa: E402
 
 EXAMPLES = [
@@ -70,9 +71,15 @@ def main(argv=None):
                          ("fpf_load", "FPF load"), ("lpf_load", "LPF load"),
                          ("A11", "A11"), ("D11", "D11"), ("max_displacement", "disp")):
             truth = ref[k] if k in ref else (ref["A"][0, 0] if k == "A11" else ref["D"][0, 0])
+            if k == "buckling_load" and truth >= BUCKLING_CAP * (1 - 1e-9):
+                truth = np.inf  # the load cannot buckle the plate
+            pred_k = float(p[k][0])
             r[f"{label} CLT"] = truth
-            r[f"{label} surrogate"] = float(p[k][0])
-            r[f"{label} err %"] = 100 * (float(p[k][0]) - truth) / abs(truth)
+            r[f"{label} surrogate"] = pred_k
+            if np.isinf(truth) or np.isinf(pred_k):  # "no buckling" agreement only
+                r[f"{label} err %"] = 0.0 if truth == pred_k else np.nan
+            else:
+                r[f"{label} err %"] = 100 * (pred_k - truth) / abs(truth)
         r["critical ply CLT"] = ref["critical_ply"]
         r["critical ply surrogate"] = int(p["critical_ply"][0])
         r["critical ply same angle"] = bool(

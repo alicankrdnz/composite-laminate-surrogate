@@ -30,6 +30,7 @@ from .evaluation import critical_ply_metrics
 from .laminate import DEFAULT_ANGLES, stacking_signature
 from .materials import MATERIAL_NAMES, get_material
 from .optimization import NSGA2, DesignProblem, NSGA2Config
+from .preprocessing import _fwd, target_values
 
 ANGLE_SETS = (
     (0, 45, -45, 90),
@@ -41,7 +42,8 @@ ANGLE_SETS = (
     (15, -15, 45, -45, 75, -75),
     (0, 60, -60, 90),
 )
-ERROR_TARGETS = ("safety_factor", "fpf_load", "max_displacement", "lpf_load", "A11")
+ERROR_TARGETS = ("safety_factor", "structural_sf", "fpf_load", "max_displacement", "lpf_load",
+                 "A11", "fi_max")
 
 
 def random_design_problem(rng: np.random.Generator, max_plies: int = 24,
@@ -97,10 +99,13 @@ def in_training_range(df: pd.DataFrame, stress_range=(20.0, 800.0)) -> np.ndarra
 
 
 def error_score(df: pd.DataFrame, pred: Dict[str, np.ndarray]) -> np.ndarray:
-    """Mean absolute log-error over key targets plus the Tsai-Wu index (asinh)."""
+    """Mean absolute log-error over key targets plus the error of the inverse
+    buckling load in its training transform."""
     errs = [np.abs(np.log(np.maximum(pred[t], 1e-12) / np.maximum(df[t].to_numpy(), 1e-12)))
             for t in ERROR_TARGETS]
-    errs.append(np.abs(np.arcsinh(pred["fi_max"]) - np.arcsinh(df["fi_max"].to_numpy())))
+    if "buckling_inv" in pred:
+        q = target_values(df, "buckling_inv")
+        errs.append(np.abs(_fwd(pred["buckling_inv"], "inv") - _fwd(q, "inv")))
     return np.mean(errs, axis=0)
 
 
@@ -128,6 +133,9 @@ def stress_metrics(df: pd.DataFrame, pred: Dict[str, np.ndarray],
         "n": len(df),
         "SF_median_err_pct": 100 * float(np.median(e)),
         "SF_p95_err_pct": 100 * float(np.percentile(e, 95)),
+        "structural_SF_median_err_pct": 100 * float(np.median(np.abs(
+            pred["structural_sf"] / df["structural_sf"].to_numpy() - 1)))
+        if "structural_sf" in pred and "structural_sf" in df else float("nan"),
         "SF_frac_err_gt10_pct": 100 * float(np.mean(e > 0.10)),
         "SF_max_err_pct": 100 * float(np.max(e)),
         "fpf_load_R2_log": float(1 - np.sum(lf ** 2) / np.sum((lt - lt.mean()) ** 2)),

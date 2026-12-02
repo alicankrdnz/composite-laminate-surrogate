@@ -31,9 +31,9 @@ SCALAR_FEATURES = ("log_E1", "log_E2", "log_G12", "nu12", "log_Xt", "log_Xc", "l
                    "alpha1_e6", "alpha2_e6", "dT_cure",
                    "Nx", "Ny", "Nxy", "sx_avg", "sy_avg", "sxy_avg", "log_N_mag")
 
-# name -> transform ("log" | "asinh" | "none")
+# name -> transform ("log" | "asinh" | "inv" | "none")
 SCALAR_TARGETS: Dict[str, str] = {
-    "fi_max": "asinh",
+    "fi_max": "log",
     "safety_factor": "log",
     "fpf_load": "log",
     "lpf_load": "log",
@@ -42,15 +42,44 @@ SCALAR_TARGETS: Dict[str, str] = {
     "D11": "log", "D22": "log", "D66": "log",
     "max_abs_strain": "log",
     "max_displacement": "log",
-    "buckling_load": "log",
+    "buckling_inv": "inv",
 }
-# derived (not learned separately): structural_sf = min(safety_factor, buckling_load / |N|)
+# derived (not learned separately): buckling_load = 1 / buckling_inv,
+# structural_sf = min(safety_factor, buckling_load / |N|)
+BUCKLING_CAP = 1e6  # N/mm, "no buckling" sentinel of analysis.buckling_load
+INV_REF = 100.0  # N/mm, scale of the inverse buckling load transform
 PLY_TARGETS = ("s1", "s2", "t12", "R")
 STRESS_REF = 50.0  # MPa, scale inside asinh for ply stresses
 T_REF = 0.2  # mm
 
 
+def buckling_inv(buckling_load: np.ndarray) -> np.ndarray:
+    """Inverse buckling load 1/N_cr [mm/N]; exactly 0 where the load cannot
+    buckle the plate (tension / sentinel ``BUCKLING_CAP``)."""
+    b = np.asarray(buckling_load, float)
+    return np.where(b >= BUCKLING_CAP * (1 - 1e-9), 0.0, 1.0 / np.maximum(b, 1e-12))
+
+
+def derive_buckling(res: Dict[str, np.ndarray], N_mag: np.ndarray) -> None:
+    """Add buckling_load (inf = cannot buckle), buckling_load_factor and
+    structural_sf = min(SF, buckling factor) to a prediction dict in place."""
+    q = np.asarray(res["buckling_inv"], float)
+    with np.errstate(divide="ignore"):
+        res["buckling_load"] = np.where(q > 0, 1.0 / np.maximum(q, 1e-300), np.inf)
+        res["buckling_load_factor"] = res["buckling_load"] / np.maximum(N_mag, 1e-12)
+    res["structural_sf"] = np.minimum(res["safety_factor"], res["buckling_load_factor"])
+
+
+def target_values(df: pd.DataFrame, name: str) -> np.ndarray:
+    """Physical target column (derived columns are computed on the fly)."""
+    if name == "buckling_inv" and name not in df.columns:
+        return buckling_inv(df["buckling_load"].to_numpy(float))
+    return df[name].to_numpy(float)
+
+
 def _fwd(x: np.ndarray, kind: str) -> np.ndarray:
+    if kind == "inv":  # log1p(INV_REF / N_cr): 0 = no buckling, ~log for critical plates
+        return np.log1p(np.maximum(x, 0.0) * INV_REF)
     if kind == "log":
         return np.log(np.maximum(x, 1e-12))
     if kind == "asinh":
@@ -59,6 +88,8 @@ def _fwd(x: np.ndarray, kind: str) -> np.ndarray:
 
 
 def _inv(y: np.ndarray, kind: str) -> np.ndarray:
+    if kind == "inv":
+        return np.maximum(np.expm1(y), 0.0) / INV_REF
     if kind == "log":
         return np.exp(y)
     if kind == "asinh":
@@ -152,7 +183,7 @@ class Preprocessor:
         return ply.astype(np.float32), sc
 
     def raw_targets(self, df: pd.DataFrame) -> np.ndarray:
-        return np.stack([_fwd(df[k].to_numpy(float), SCALAR_TARGETS[k])
+        return np.stack([_fwd(target_values(df, k), SCALAR_TARGETS[k])
                          for k in self.target_names], axis=1)
 
     # -------------------------------------------------------------- fitting

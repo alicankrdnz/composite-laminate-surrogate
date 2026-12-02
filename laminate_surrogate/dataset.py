@@ -357,3 +357,20 @@ def validate_dataset(df: pd.DataFrame) -> Dict[str, bool]:
         checks["voigt_bound_Ex"] = bool((df["Ex"] <= df["A11"] / df["act_thickness"] * (1 + 1e-9)).all()
                                         if "act_thickness" in df.columns else True)
     return checks
+
+
+def write_dataset_summary(df: pd.DataFrame, results_dir, example_path=None) -> None:
+    """Descriptive statistics / category counts of a dataset (+ a 500-row example)."""
+    from pathlib import Path
+    res = Path(results_dir)
+    res.mkdir(parents=True, exist_ok=True)
+    df[["n_plies", "thickness", "Vf", "E1", "E2", "N_mag", "Ex", "fi_max", "safety_factor",
+        "structural_sf", "buckling_load_factor", "fpf_load", "lpf_load", "max_displacement",
+        "act_angle_dev_rms", "act_B_norm"]].describe().to_csv(res / "dataset_summary.csv")
+    for col in ("material", "load_type", "source", "governing_mode", "critical_mode"):
+        if col in df:
+            df[col].value_counts().to_csv(res / f"dataset_{col}.csv")
+    if example_path is not None:
+        Path(example_path).parent.mkdir(parents=True, exist_ok=True)
+        df.sample(min(500, len(df)), random_state=0).to_csv(example_path, index=False,
+                                                            float_format="%.6g")

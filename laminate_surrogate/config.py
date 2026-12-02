@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_config(path: Optional[str] = None, overrides: Sequence[str] = ()) -> Dict[str, Any]:
-    """Load ``configs/default.yaml`` (or ``path``) and apply ``key.sub=value`` overrides."""
-    path = Path(path) if path else ROOT / "configs" / "default.yaml"
+    """Load ``configs/thesis.yaml`` (or ``path``) and apply ``key.sub=value`` overrides."""
+    path = Path(path) if path else ROOT / "configs" / "thesis.yaml"
     with open(path) as f:
         cfg = yaml.safe_load(f)
     cfg = copy.deepcopy(cfg)

@@ -2,6 +2,8 @@
 thesis-level physics (nominal inputs, hidden specimen variability, cure
 residual stresses, Hashin, progressive failure, plate buckling).
 
+Step 1 of the thesis data pipeline (step 2: adaptive_sampling.py, which keeps
+the random designs of this set and re-runs adaptive sampling with this physics).
 The nominal designs and loads (and therefore the leakage-free splits) are
 kept; only ground truth and nominal input columns are recomputed. Rows whose
 specimen is cracked by the cure residual stresses alone are dropped and the
@@ -35,6 +37,9 @@ def main(argv=None):
     ap.add_argument("--source", default="data/laminate_dataset_v3.csv.gz")
     ap.add_argument("--source-splits", default="data/splits_v3.json")
     ap.add_argument("--source-stress", default="data/stress_test_v3.csv.gz")
+    ap.add_argument("--out-dataset", default="data/laminate_dataset_v3.csv.gz",
+                    help="relabelled design set (input of adaptive_sampling.py)")
+    ap.add_argument("--out-splits", default="data/splits_v3.json")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
     d = cfg["dataset"]
@@ -62,8 +67,8 @@ def main(argv=None):
         raise SystemExit("validity checks failed")
     groups = {k: set(new["group"].iloc[v]) for k, v in new_split.items()}
     assert not (groups["train"] & groups["test"]) and not (groups["val"] & groups["test"])
-    new.to_csv(resolve(cfg["paths"]["dataset"]), index=False, float_format="%.8g")
-    with open(resolve(cfg["paths"]["splits"]), "w") as f:
+    new.to_csv(resolve(args.out_dataset), index=False, float_format="%.8g")
+    with open(resolve(args.out_splits), "w") as f:
         json.dump(new_split, f)
     print("splits:", {k: len(v) for k, v in new_split.items()}, flush=True)
 
@@ -73,16 +78,8 @@ def main(argv=None):
     st.to_csv(resolve(cfg["paths"]["stress_test"]), index=False, float_format="%.8g")
     print(f"stress test: {len(st)} rows in {time.perf_counter() - t0:.0f} s", flush=True)
 
-    ex = resolve(cfg["paths"]["example_dataset"])
-    ex.parent.mkdir(parents=True, exist_ok=True)
-    new.sample(500, random_state=0).to_csv(ex, index=False, float_format="%.6g")
-    res = resolve(cfg["paths"]["results"])
-    res.mkdir(parents=True, exist_ok=True)
-    new[["n_plies", "thickness", "Vf", "E1", "E2", "N_mag", "Ex", "fi_max", "safety_factor",
-         "structural_sf", "buckling_load_factor", "fpf_load", "lpf_load", "max_displacement",
-         "act_angle_dev_rms", "act_B_norm"]].describe().to_csv(res / "dataset_summary.csv")
-    for col in ("material", "load_type", "source", "governing_mode", "critical_mode"):
-        new[col].value_counts().to_csv(res / f"dataset_{col}.csv")
+    # dataset statistics and the example sample are written by adaptive_sampling.py
+    # for the final (augmented) dataset
 
 
 if __name__ == "__main__":

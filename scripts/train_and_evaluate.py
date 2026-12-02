@@ -29,7 +29,7 @@ from laminate_surrogate.evaluation import (critical_ply_metrics,  # noqa: E402
                                            ground_truth_consistency,
                                            physics_consistency_metrics, ply_metrics)
 from laminate_surrogate.models import build_model  # noqa: E402
-from laminate_surrogate.preprocessing import Preprocessor  # noqa: E402
+from laminate_surrogate.preprocessing import Preprocessor, target_values  # noqa: E402
 from laminate_surrogate.training import (Surrogate, TrainConfig, model_dims,  # noqa: E402
                                          save_surrogate, train_member)
 
@@ -42,7 +42,7 @@ KEY_PLOTS = {  # target -> (label, log axes, symlog)
     "A11": ("A11 [N/mm]", True, False),
     "D11": ("D11 [N·mm]", True, False),
     "max_displacement": ("max displacement [mm]", True, False),
-    "buckling_load": ("buckling load [N/mm]", True, False),
+    "buckling_inv": ("inverse buckling load 1/N_cr [mm/N]", False, False),
 }
 
 
@@ -63,6 +63,9 @@ def main(argv=None):
     for d in (res_dir, fig_dir, model_dir):
         d.mkdir(parents=True, exist_ok=True)
 
+    if not resolve(cfg["paths"]["dataset"]).exists():
+        raise SystemExit(f"dataset {cfg['paths']['dataset']} not found - generate it first: "
+                         f"python scripts/generate_dataset.py --config {args.config or 'configs/thesis.yaml'}")
     df = pd.read_csv(resolve(cfg["paths"]["dataset"]))
     with open(resolve(cfg["paths"]["splits"])) as f:
         split = {k: np.asarray(v) for k, v in json.load(f).items()}
@@ -136,7 +139,7 @@ def main(argv=None):
                              "inference_us_per_sample": 1e6 * dt, **pm,
                              "critical_ply_accuracy_argmin_R": pr["critical_ply_accuracy"]})
             print(f"  [{label}] test: fpf_load R2={m.loc['fpf_load', 'R2']:.4f}  "
-                  f"fi_max R2(asinh)={m.loc['fi_max', 'R2_transformed']:.4f}  "
+                  f"fi_max R2(log)={m.loc['fi_max', 'R2_transformed']:.4f}  "
                   f"critical ply exact={pm['critical_ply_accuracy']:.3f} "
                   f"tol2%={pm['critical_ply_acc_tol2']:.3f} tol5%={pm['critical_ply_acc_tol5']:.3f}",
                   flush=True)
@@ -203,9 +206,11 @@ def main(argv=None):
                               fig_dir / "model_comparison_r2_transformed.png",
                               metric="R2_transformed")
     for t, (label, log, symlog) in KEY_PLOTS.items():
-        viz.plot_pred_vs_true(d_te[t].to_numpy(), {k: v[t] for k, v in preds.items()}, label,
+        viz.plot_pred_vs_true(target_values(d_te, t), {k: v[t] for k, v in preds.items()}, label,
                               log=log, symlog=symlog, path=fig_dir / f"pred_vs_true_{t}.png")
-        viz.plot_error_distribution(d_te[t].to_numpy(), {k: v[t] for k, v in preds.items()},
+        if t == "buckling_inv":  # relative error undefined where 1/N_cr = 0
+            continue
+        viz.plot_error_distribution(target_values(d_te, t), {k: v[t] for k, v in preds.items()},
                                     label, path=fig_dir / f"error_dist_{t}.png")
 
     # generalisation breakdown of the best DL model

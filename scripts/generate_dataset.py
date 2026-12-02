@@ -1,7 +1,7 @@
 """Stage 1 - generate the synthetic CLT dataset and the leakage-free split.
 
 Usage:
-    python scripts/generate_dataset.py [--config configs/default.yaml] [--set dataset.n_configs=20000]
+    python scripts/generate_dataset.py --config configs/default.yaml [--set dataset.n_configs=20000]
     python scripts/generate_dataset.py --expand 5000      # append 5000 new configurations
 """
 
@@ -25,6 +25,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=None)
     ap.add_argument("--set", nargs="*", default=[], help="override, e.g. dataset.n_configs=2000")
+    ap.add_argument("--overwrite", action="store_true",
+                    help="replace an existing dataset (refused otherwise)")
     ap.add_argument("--expand", type=int, default=0,
                     help="append this many new configurations to the existing dataset")
     args = ap.parse_args(argv)
@@ -33,6 +35,9 @@ def main(argv=None):
     fractions = d.pop("split_fractions")
     out = resolve(cfg["paths"]["dataset"])
     out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and not (args.expand or args.overwrite):
+        raise SystemExit(f"{out} exists; pass --overwrite to replace it (the thesis data is "
+                         f"built by rebuild_thesis_data.py + adaptive_sampling.py, see README)")
 
     if args.expand:
         old = pd.read_csv(out)

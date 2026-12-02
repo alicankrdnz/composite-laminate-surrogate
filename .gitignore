@@ -4,3 +4,8 @@ __pycache__/
 .pytest_cache/
 results_quick/
 results_*log.txt
+results_default/
+models_default/
+data/*_default*
+data/adaptive/
+models/adaptive/
