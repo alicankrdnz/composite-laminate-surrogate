@@ -393,3 +393,6 @@ optimiser selects while being wrong together.
 * The analytical solver is cheap (≈ 25 ms per case including progressive
   failure, residual stresses and buckling); speed-ups come from batched
   inference and grow with the cost of the ground-truth model.
+* The solver is verified against closed-form solutions (unit tests: CLT,
+  Navier and isotropic buckling, Hashin) and six published experiments, not
+  against an independent finite-element model.
