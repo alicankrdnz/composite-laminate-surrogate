@@ -282,7 +282,7 @@ the penalty only removes designs. Targeted sampling (above) addresses the cause 
    laminates already cracked by cure stresses made a cold, dry Kevlar laminate look 3.4×
    safer than the same laminate when moist and intact; treating cure cracking as first-ply
    failure at zero load removed this and the largest displacement outliers
-   (displacement R² 0.81 → 0.99).
+   (R² of displacement 0.81 → 0.99, of max strain 0.29 → 0.99).
 
 ## Project structure
 
