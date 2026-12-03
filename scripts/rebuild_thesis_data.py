@@ -1,6 +1,7 @@
-"""Relabel the adaptively augmented dataset and the stress test with the
-thesis-level physics (nominal inputs, hidden specimen variability, cure
-residual stresses, Hashin, progressive failure, plate buckling).
+"""Relabel the random designs and the stress test with the
+thesis-level physics (nominal inputs, hidden specimen variability, service
+environment, hygrothermal residual stresses, Hashin, progressive failure,
+buckling and post-buckling, free-edge delamination).
 
 Step 1 of the thesis data pipeline (step 2: adaptive_sampling.py, which keeps
 the random designs of this set and re-runs adaptive sampling with this physics).
@@ -34,27 +35,36 @@ from laminate_surrogate.dataset import (default_settings, relabel_dataset,  # no
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=str(resolve("configs/thesis.yaml")))
-    ap.add_argument("--source", default="data/laminate_dataset_v3.csv.gz")
-    ap.add_argument("--source-splits", default="data/splits_v3.json")
+    ap.add_argument("--source", default="data/laminate_dataset_v4.csv.gz")
+    ap.add_argument("--source-splits", default="data/splits_v4.json")
     ap.add_argument("--source-stress", default="data/stress_test_v3.csv.gz")
-    ap.add_argument("--out-dataset", default="data/laminate_dataset_v3.csv.gz",
+    ap.add_argument("--out-dataset", default="data/laminate_dataset_v5_base.csv.gz",
                     help="relabelled design set (input of adaptive_sampling.py)")
-    ap.add_argument("--out-splits", default="data/splits_v3.json")
+    ap.add_argument("--out-splits", default="data/splits_v5_base.json")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
     d = cfg["dataset"]
     settings = default_settings(criterion=d["criterion"], thermal=d.get("thermal", True),
                                 buckling_panel=d.get("buckling_panel"),
                                 uncertainty=d.get("uncertainty", True),
-                                tolerances=d.get("tolerances"))
+                                tolerances=d.get("tolerances"),
+                                environment=d.get("environment", True),
+                                delamination=d.get("delamination", True))
     print("settings:", json.dumps(settings), flush=True)
     seed = cfg["seed"]
 
     t0 = time.perf_counter()
     src = pd.read_csv(resolve(args.source))
-    new = relabel_dataset(src, settings, seed, d["max_plies"])
     with open(resolve(args.source_splits)) as f:
         split = json.load(f)
+    if "source" in src.columns:  # only the random designs are kept by adaptive_sampling.py
+        keep = np.where(src["source"].fillna("").astype(str).str.startswith("random"))[0]
+        remap = -np.ones(len(src), int)
+        remap[keep] = np.arange(len(keep))
+        split = {k: [int(remap[i]) for i in v if remap[i] >= 0] for k, v in split.items()}
+        src = src.iloc[keep].reset_index(drop=True)
+        print(f"kept {len(src)} random designs", flush=True)
+    new = relabel_dataset(src, settings, seed, d["max_plies"])
     old_to_new = -np.ones(len(src), int)
     old_to_new[new["orig_index"].to_numpy()] = np.arange(len(new))
     new_split = {k: [int(old_to_new[i]) for i in v if old_to_new[i] >= 0]

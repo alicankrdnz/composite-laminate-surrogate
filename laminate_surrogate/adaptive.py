@@ -103,9 +103,10 @@ def error_score(df: pd.DataFrame, pred: Dict[str, np.ndarray]) -> np.ndarray:
     buckling load in its training transform."""
     errs = [np.abs(np.log(np.maximum(pred[t], 1e-12) / np.maximum(df[t].to_numpy(), 1e-12)))
             for t in ERROR_TARGETS]
-    if "buckling_inv" in pred:
-        q = target_values(df, "buckling_inv")
-        errs.append(np.abs(_fwd(pred["buckling_inv"], "inv") - _fwd(q, "inv")))
+    for key in ("buckling_inv", "delam_inv"):
+        if key in pred:
+            q = target_values(df, key)
+            errs.append(np.abs(_fwd(pred[key], "inv") - _fwd(q, "inv")))
     return np.mean(errs, axis=0)
 
 

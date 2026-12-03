@@ -1,0 +1,50 @@
+{
+  "_note": "Published experimental results used to validate the solver (and, where the inputs are inside its training space, the surrogate). Imperial values are converted with 1 psi = 6.894757e-3 MPa, 1 in = 25.4 mm, 1 lbf = 4.448222 N. Every number is quoted with its source; values read from a figure are marked 'from_figure'.",
+  "obrien_edge_delamination": {
+    "source": "T.K. O'Brien, 'Mixed-mode strain-energy-release rate effects on edge delamination of composites', NASA TM-84592 (1983), https://ntrs.nasa.gov/citations/19830009327 . Lamina stiffness: Table 1; onset strains: Fig. 6 (mean of ten tests, scatter bars).",
+    "material": {"base": "T300/5208", "E1": 134000.0, "E2": 10200.0, "G12": 5500.0, "nu12": 0.30,
+                  "_other": "strengths, expansion coefficients, cure temperature: T300/5208 database values (not given in the report)"},
+    "test": "unnotched 254 x 38 mm tension coupons, 8 plies, nominal strain at delamination onset (deviation from linear stress-strain + dye-penetrant radiographs)",
+    "environment": {"T_service": 21.0, "moisture": 0.0, "_note": "laboratory test; moisture content not reported (dry assumed)"},
+    "laminates": [
+      {"id": "A", "half": [45, -45, 0, 90], "interface": "0/90", "onset_strain": 0.0057, "range": [0.0055, 0.0060], "from_figure": true},
+      {"id": "C", "half": [45, 0, -45, 90], "interface": "-45/90", "onset_strain": 0.0065, "range": [0.0058, 0.0073], "from_figure": true},
+      {"id": "B", "half": [0, 45, -45, 90], "interface": "-45/90", "onset_strain": 0.0073, "range": [0.0062, 0.0081], "from_figure": true}
+    ],
+    "calibration": "the boundary-layer length (analysis.BOUNDARY_LAYER = 0.5 h) was chosen to reproduce laminate A; laminates B and C are independent validation points"
+  },
+  "rail_shear_T300_976": {
+    "source": "D.W. Sleight, N.F. Knight Jr., J.T. Wang, 'Evaluation of a progressive failure analysis methodology for laminated composite structures', AIAA-97-1187 / NASA (1997), https://ntrs.nasa.gov/citations/20040105616 , Table 1 and text (test data of Shahid, ref. 19).",
+    "material": {"base": "T300/5208", "E1": 139274.1, "E2": 9721.6, "G12": 5584.8, "nu12": 0.29,
+                  "Xt": 1516.8, "Xc": 1592.7, "Yt": 44.54, "Yc": 253.0, "S": 41.37, "t_ply": 0.13208,
+                  "_imperial": "E11 20.2e6, E22 1.41e6, G12 0.81e6 psi, nu12 0.29; Xt 220.0e3, Xc 231.0e3, Yt 6.46e3, Yc 36.7e3, S 6.0e3 psi; ply 0.0052 in",
+                  "_other": "expansion coefficients and cure temperature: T300/5208 database values"},
+    "half": [0, 0, 0, 0, 0, 0, 90, 90, 90, 90, 90, 90],
+    "panel_mm": [152.4, 152.4],
+    "test": "rail-shear, 6 x 6 in specimen, load applied along one edge",
+    "final_failure_load_lbf": 4010.0,
+    "final_failure_Nxy": 117.05,
+    "fpf_load": null,
+    "fe_predictions_lbf": {"Christensen": [2105, 3964], "Hashin": [2406, 4016], "Maximum strain": [2707, 4065]},
+    "environment": {"T_service": 21.0, "moisture": 0.0}
+  },
+  "starnes_rouse_C4": {
+    "source": "Starnes & Rouse, AIAA paper 81-0543 (1981), panel C4, as reported by Sleight, Knight & Wang (AIAA-97-1187), https://ntrs.nasa.gov/citations/20040105616 : properties in the text, test failure load in Table 2, test load-deflection curve in Fig. 8.",
+    "material": {"base": "T300/5208", "E1": 131000.4, "E2": 13031.1, "G12": 6412.1, "nu12": 0.38,
+                  "Xt": 1379.0, "Xc": 1137.6, "Yt": 80.94, "Yc": 188.99, "S": 68.95, "t_ply": 0.13589,
+                  "_imperial": "E11 19.0e6, E22 1.89e6, G12 0.93e6 psi, nu12 0.38; Xt 200.0e3, Xc 165.0e3, Yt 11.74e3, Yc 27.41e3, S 10.0e3 psi; ply 0.00535 in"},
+    "half": [45, -45, 0, 0, 45, -45, 0, 0, 45, -45, 0, 90],
+    "panel_mm": [508.0, 171.45],
+    "boundary": "loaded ends clamped, unloaded edges simply supported (knife edges); the solver uses a simply supported plate",
+    "test": "axial compression along the 508 mm length",
+    "failure_load_lbf": 21910.0,
+    "failure_Nx": -568.4,
+    "buckling_load_lbf": 10000.0,
+    "buckling_Nx": -259.4,
+    "buckling_from_figure": true,
+    "buckling_note": "knee of the experimental out-of-plane deflection curve (Fig. 8), read to about +-500 lbf",
+    "fe_failure_lbf": {"Hashin": 23526, "Christensen": 22454, "Engelstad max stress": 25049, "Engelstad Tsai-Wu": 23464},
+    "failure_mode": "transverse shear at the buckle nodal line (Starnes & Rouse)",
+    "environment": {"T_service": 21.0, "moisture": 0.0}
+  }
+}

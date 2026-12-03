@@ -43,6 +43,8 @@ KEY_PLOTS = {  # target -> (label, log axes, symlog)
     "D11": ("D11 [N·mm]", True, False),
     "max_displacement": ("max displacement [mm]", True, False),
     "buckling_inv": ("inverse buckling load 1/N_cr [mm/N]", False, False),
+    "delam_inv": ("inverse delamination onset load [mm/N]", False, False),
+    "collapse_sf": ("collapse safety factor (post-buckling allowed)", True, False),
 }
 
 
@@ -208,7 +210,7 @@ def main(argv=None):
     for t, (label, log, symlog) in KEY_PLOTS.items():
         viz.plot_pred_vs_true(target_values(d_te, t), {k: v[t] for k, v in preds.items()}, label,
                               log=log, symlog=symlog, path=fig_dir / f"pred_vs_true_{t}.png")
-        if t == "buckling_inv":  # relative error undefined where 1/N_cr = 0
+        if t in ("buckling_inv", "delam_inv"):  # relative error undefined where 1/N = 0
             continue
         viz.plot_error_distribution(target_values(d_te, t), {k: v[t] for k, v in preds.items()},
                                     label, path=fig_dir / f"error_dist_{t}.png")

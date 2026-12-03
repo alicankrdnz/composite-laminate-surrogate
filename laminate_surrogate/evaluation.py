@@ -12,7 +12,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.multioutput import MultiOutputRegressor
 
-from .preprocessing import (BUCKLING_CAP, SCALAR_TARGETS, Preprocessor, _fwd, derive_buckling,
+from .preprocessing import (BUCKLING_CAP, SCALAR_TARGETS, Preprocessor, _fwd, derive_structural,
                             target_values)
 
 
@@ -43,7 +43,7 @@ class BaselineSurrogate:
         y = self.est.predict(self.pre.flat_inputs(df))
         res = self.pre.inverse_scalar(y)
         if "buckling_inv" in res:
-            derive_buckling(res, np.linalg.norm(df[["Nx", "Ny", "Nxy"]].to_numpy(float), axis=1))
+            derive_structural(res, np.linalg.norm(df[["Nx", "Ny", "Nxy"]].to_numpy(float), axis=1))
         return res
 
 
@@ -88,30 +88,30 @@ def evaluate_predictions(df: pd.DataFrame, pred: Dict[str, np.ndarray],
     """Per-target metrics; physical-unit R2 / MAE / RMSE / relative errors are
     the primary metrics, R2_transformed (log / asinh space) is secondary."""
     kinds = {**SCALAR_TARGETS, **DERIVED_TARGETS}
-    targets = targets or [t for t in kinds if t in df.columns or t == "buckling_inv"]
-    buckled = buckled_rows(df)
+    computed = ("buckling_inv", "delam_inv")
+    targets = targets or [t for t in kinds if t in df.columns or t in computed]
     rows = []
     for t in targets:
-        if t not in pred or (t not in df.columns and t != "buckling_inv"):
+        if t not in pred or (t not in df.columns and t not in computed):
             continue
         yt, yp = target_values(df, t), np.asarray(pred[t], float)
-        if t in BUCKLED_ONLY:
-            # only plates that can buckle have a finite N_cr; a prediction of
-            # "cannot buckle" (inf) is scored as the solver's sentinel value
-            yt, yp = yt[buckled], np.where(np.isfinite(yp[buckled]), yp[buckled],
-                                           BUCKLING_CAP / np.maximum(_n_mag(df)[buckled], 1e-12)
-                                           if t == "buckling_load_factor" else BUCKLING_CAP)
+        if t in FINITE_ONLY:
+            # only rows where the event can occur have a finite critical load; a
+            # prediction of "does not occur" (inf) is scored as the cap value
+            ok = finite_rows(df, FINITE_ONLY[t])
+            cap = BUCKLING_CAP / np.maximum(_n_mag(df), 1e-12) if t.endswith("factor")                 else np.full(len(df), BUCKLING_CAP)
+            yt, yp = yt[ok], np.where(np.isfinite(yp), yp, cap)[ok]
         m = regression_metrics(yt, yp, kinds[t])
         rows.append({"target": t, "n": int(len(yt)), **m})
-    if "buckling_load" in pred and "governing_mode" in df and (targets is None
-                                                             or "buckling_load" in targets):
-        # design-relevant subset: rows whose structural SF is governed by buckling
-        gov = df["governing_mode"].to_numpy() == "buckling"
-        if gov.any():
-            yp = np.asarray(pred["buckling_load"], float)[gov]
-            m = regression_metrics(df["buckling_load"].to_numpy(float)[gov],
-                                   np.where(np.isfinite(yp), yp, BUCKLING_CAP), "log")
-            rows.append({"target": "buckling_load_governing", "n": int(gov.sum()), **m})
+    for mode, col in (("buckling", "buckling_load"), ("delamination", "delamination_load")):
+        if col in pred and "governing_mode" in df and (targets is None or col in targets):
+            # design-relevant subset: rows whose structural SF is governed by this mode
+            gov = df["governing_mode"].to_numpy() == mode
+            if gov.any():
+                yp = np.asarray(pred[col], float)[gov]
+                m = regression_metrics(df[col].to_numpy(float)[gov],
+                                       np.where(np.isfinite(yp), yp, BUCKLING_CAP), "log")
+                rows.append({"target": f"{col}_governing", "n": int(gov.sum()), **m})
     return pd.DataFrame(rows).set_index("target")
 
 
@@ -119,9 +119,15 @@ def _n_mag(df: pd.DataFrame) -> np.ndarray:
     return np.linalg.norm(df[["Nx", "Ny", "Nxy"]].to_numpy(float), axis=1)
 
 
+def finite_rows(df: pd.DataFrame, col: str = "buckling_load") -> np.ndarray:
+    """Rows where the event occurs (finite critical load in the ground truth)."""
+    v = df[col].to_numpy(float)
+    return np.isfinite(v) & (v < BUCKLING_CAP * (1 - 1e-9))
+
+
 def buckled_rows(df: pd.DataFrame) -> np.ndarray:
     """Rows whose load can buckle the plate (finite N_cr in the ground truth)."""
-    return df["buckling_load"].to_numpy(float) < BUCKLING_CAP * (1 - 1e-9)
+    return finite_rows(df, "buckling_load")
 
 
 def ply_metrics(df: pd.DataFrame, pred: Dict[str, np.ndarray], max_plies: int = 24) -> Dict:
@@ -189,8 +195,11 @@ def time_function(fn, n_repeat: int = 3) -> float:
 # ---------------------------------------------------------------------------
 # Physical-consistency metrics (thesis comparison: data-driven vs. hybrid)
 # ---------------------------------------------------------------------------
-DERIVED_TARGETS = {"structural_sf": "log", "buckling_load": "log", "buckling_load_factor": "log"}
-# evaluated only on rows that can buckle (the "no buckling" sentinel is not a value)
+DERIVED_TARGETS = {"structural_sf": "log", "collapse_sf": "log", "buckling_load": "log",
+                   "buckling_load_factor": "log", "delamination_load": "log"}
+# evaluated only on rows where the event occurs (the "does not occur" value is not a value)
+FINITE_ONLY = {"buckling_load": "buckling_load", "buckling_load_factor": "buckling_load",
+               "delamination_load": "delamination_load"}
 BUCKLED_ONLY = ("buckling_load", "buckling_load_factor")
 
 

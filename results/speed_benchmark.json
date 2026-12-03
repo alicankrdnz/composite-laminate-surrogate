@@ -1,12 +1,12 @@
 {
- "CLT: FPF (5 criteria) + buckling": 14136.81066666565,
- "CLT: FPF + progressive LPF": 30739.113999995123,
- "surrogate mlp (batch 10k)": 80.30427999983658,
- "surrogate mlp (single design)": 8612.405000003491,
- "surrogate resmlp (batch 10k)": 194.54019000004337,
- "surrogate resmlp (single design)": 12477.478999990128,
- "surrogate cnn (batch 10k)": 653.6372200000187,
- "surrogate cnn (single design)": 18643.56800000678,
- "surrogate physics (batch 10k)": 253.24402000005645,
- "surrogate physics (single design)": 21869.88400000701
+ "CLT: FPF (5 criteria) + buckling": 9328.499999998408,
+ "CLT: FPF + progressive LPF": 17925.73866667226,
+ "surrogate mlp (batch 10k)": 44.6589800001675,
+ "surrogate mlp (single design)": 5686.719000004814,
+ "surrogate resmlp (batch 10k)": 110.49705000004906,
+ "surrogate resmlp (single design)": 8253.412999983993,
+ "surrogate cnn (batch 10k)": 397.816949999833,
+ "surrogate cnn (single design)": 14833.09699997335,
+ "surrogate physics (batch 10k)": 158.57985000002373,
+ "surrogate physics (single design)": 15196.746999972675
 }

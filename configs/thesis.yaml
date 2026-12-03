@@ -1,19 +1,19 @@
 # Thesis configuration: realistic data (nominal inputs, hidden manufacturing
 # variability, cure residual stresses, Hashin failure, progressive failure,
 # simply supported plate buckling) on the adaptively augmented design set.
-#   python scripts/rebuild_thesis_data.py      # relabel the random design set (v3)
-#   python scripts/adaptive_sampling.py        # adaptive sampling with this physics (v4)
+#   python scripts/rebuild_thesis_data.py      # relabel the random design set (v5_base)
+#   python scripts/adaptive_sampling.py        # adaptive sampling with this physics (v5)
 #   python scripts/run_pipeline.py --config configs/thesis.yaml --skip-dataset
 # Tolerances are 1-sigma values (angle in degrees, others coefficients of variation);
 # strengths use unit-mean Weibull factors. uncertainty: false gives the idealised data.
 seed: 42
 paths:
-  dataset: data/laminate_dataset_v4.csv.gz
-  splits: data/splits_v4.json
+  dataset: data/laminate_dataset_v5.csv.gz
+  splits: data/splits_v5.json
   example_dataset: data/example/laminate_dataset_sample.csv
   models: models
   results: results
-  stress_test: data/stress_test_v3.csv.gz
+  stress_test: data/stress_test_v5.csv.gz
 dataset:
   n_configs: 10000
   n_load_cases: 4
@@ -52,6 +52,8 @@ dataset:
   - 200.0
   - 200.0
   uncertainty: true
+  environment: true
+  delamination: true
   tolerances:
     angle_sd_deg: 1.2
     thickness_cv: 0.025

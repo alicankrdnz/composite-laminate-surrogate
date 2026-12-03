@@ -36,10 +36,10 @@ from torch import nn
 
 STIFFNESS_TARGETS = ("Ex", "Ey", "Gxy", "A11", "A22", "A66", "D11", "D22", "D66")
 DIRECTION_TARGETS = ("fpf_load", "lpf_load", "buckling_inv", "max_abs_strain",
-                     "max_displacement")
+                     "max_displacement", "delam_inv")
 LOAD_FEATURES = ("Nx", "Ny", "Nxy", "sx_avg", "sy_avg", "sxy_avg", "log_N_mag")
-THERMAL_FEATURES = ("alpha1_e6", "alpha2_e6", "dT_cure")
-N_DIR_OUT = 5  # fpf, lpf logit, inverse buckling load, unit strain, unit displacement
+THERMAL_FEATURES = ("eps1_free_e6", "eps2_free_e6", "T_service", "moisture")
+N_DIR_OUT = 6  # fpf, lpf logit, inv. buckling load, unit strain, unit displacement, inv. delam. load
 FI_EXP_RANGE = 3.0  # k = exp(3 tanh(g / 3)) in [0.05, 20]; data: 0.07 ... 10.7
 
 
@@ -133,7 +133,7 @@ class _ConsistentOutputs(nn.Module):
 
     def assemble(self, stiff: torch.Tensor, dirout: torch.Tensor, fi_g: torch.Tensor,
                  sc: torch.Tensor) -> torch.Tensor:
-        """stiff (B, 9), dirout (B, 5) from layup + load direction only,
+        """stiff (B, 9), dirout (B, 6) from layup + load direction only,
         fi_g (B,) log-exponent of fi_max = SF^-k; returns (B, T)."""
         cols = [None] * len(self.target_names)
         for j, i in enumerate(self.stiff_out):
@@ -145,6 +145,7 @@ class _ConsistentOutputs(nn.Module):
         cols[self.t["fpf_load"]] = dirout[:, 0]
         cols[self.t["lpf_load"]] = self._std("lpf_load", log_lpf)
         cols[self.t["buckling_inv"]] = dirout[:, 2]
+        cols[self.t["delam_inv"]] = dirout[:, 5]
         cols[self.t["safety_factor"]] = self._std("safety_factor", log_fpf - log_N)
         for j, name in ((3, "max_abs_strain"), (4, "max_displacement")):
             unit = self._unstd(name, dirout[:, j]) - logN_mean  # log(value / |N|)
@@ -294,8 +295,8 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
 
     Learned, load-free (linear elasticity):
         * in-plane compliance a* = h E2 A^-1 = L L^T (Cholesky, positive diagonal)
-        * per-ply cure residual stress sigma_res,k = s_th * g(ply_k, laminate),
-          s_th = E2 |alpha2 - alpha1| |dT|; g uses |z| so it is mid-plane symmetric,
+        * per-ply hygrothermal residual stress sigma_res,k = s_th * g(ply_k, laminate),
+          s_th = E2 |e2_free - e1_free|; g uses |z| so it is mid-plane symmetric,
           and it is projected to be self-equilibrated (N_res = M_res = 0)
         * bending stiffness D11, D22, D66 (data head)
     Closed form (re-implemented here, the solver is never called):
@@ -308,7 +309,8 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         log R_k = log R_TW,k + delta_k(ply_k, laminate, load direction)
         fi_max = SF^(-k), k > 0 from a data head  -> agrees with SF on failure
         LPF = FPF exp(softplus(h(layup, direction)))   -> >= FPF, scale invariant
-        inverse buckling load 1/N_cr from a data head on (layup, direction)
+        inverse buckling and free-edge delamination loads from a data head on
+        (layup, direction)
     SF = min_k R_k, FPF = SF |N|, critical ply = argmin_k R_k.
     """
 
@@ -331,7 +333,7 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         self.corr_net = nn.Sequential(_mlp([c_ply + 64 + 3, ply_hidden, ply_hidden]),
                                       nn.Linear(ply_hidden, 1))
         self.dir_net = _mlp([width + 3, 256, 256])
-        self.head_dir = nn.Linear(256, 2)  # lpf logit, inverse buckling load
+        self.head_dir = nn.Linear(256, 3)  # lpf logit, inverse buckling / delamination load
         self.fi_net = _mlp([width + len(self.load_idx) + 1, 256, 256])
         self.head_fi = nn.Linear(256, 1)
         for lin in (self.head_compliance, self.res_net[-1], self.corr_net[-1]):
@@ -345,8 +347,7 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         Xt, Xc, Yt, Yc, S = (torch.exp(self.raw(sc, k)) for k in
                              ("log_Xt", "log_Xc", "log_Yt", "log_Yc", "log_S"))
         h = torch.exp(self.raw(sc, "log_thickness"))
-        a1, a2 = self.raw(sc, "alpha1_e6") * 1e-6, self.raw(sc, "alpha2_e6") * 1e-6
-        dT = self.raw(sc, "dT_cure")
+        e1f, e2f = self.raw(sc, "eps1_free_e6") * 1e-6, self.raw(sc, "eps2_free_e6") * 1e-6
         N, N_mag, d = self.load_vector(sc)
         mask = ply[..., 4]
         L = ply.shape[1]
@@ -376,7 +377,7 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         pf = torch.cat([ply[..., :5], ply[..., 5:6].abs(), ply[..., 6:]], -1)
         ctx = self.ctx(z).unsqueeze(1).expand(-1, L, -1)
         th_n = sc[:, self.th_idx].unsqueeze(1).expand(-1, L, -1)
-        s_th = (E2 * (a2 - a1).abs() * dT.abs()).clamp(min=1e-3)[:, None, None]
+        s_th = (E2 * (e2f - e1f).abs()).clamp(min=1e-3)[:, None, None]
         res = s_th * self.res_net(torch.cat([pf, ctx, th_n], -1))
         res = project_self_equilibrated(res, c2, s2, mask * ply[..., 6])
         r1, r2, rt = res[..., 0], res[..., 1], res[..., 2]
@@ -430,6 +431,7 @@ class PhysicsInformedSurrogate(_ConsistentOutputs):
         cols[self.t["lpf_load"]] = self._std(
             "lpf_load", log_fpf + nn.functional.softplus(dir_out[:, 0]))
         cols[self.t["buckling_inv"]] = dir_out[:, 1]
+        cols[self.t["delam_inv"]] = dir_out[:, 2]
         g = self.head_fi(self.fi_net(
             torch.cat([z, sc[:, self.load_idx], -ph["log_sf"].unsqueeze(1)], 1)))[:, 0]
         self.last_fi_k = fi_exponent(g).detach()

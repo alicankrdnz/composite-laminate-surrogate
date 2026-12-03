@@ -129,32 +129,34 @@ def abd_matrices(lam: Laminate, Q_plies: Optional[np.ndarray] = None) -> ABD:
     return ABD(A, B, D, Qb, Q_plies)
 
 
-def thermal_resultants(lam: Laminate, abd: ABD, dT: Optional[float] = None):
-    """Thermal force and moment resultants N_th [N/mm], M_th [N] for a uniform
-    temperature change ``dT`` (default: the material's cure cool-down).
+def residual_resultants(lam: Laminate, abd: ABD):
+    """Force and moment resultants N_r [N/mm], M_r [N] of the free hygrothermal
+    ply strains (``material.eps1_free/eps2_free``, see materials.at_environment)
 
-        N_th = sum_k Qbar_k alpha_xy,k dT (z_k - z_{k-1})
-        M_th = 1/2 sum_k Qbar_k alpha_xy,k dT (z_k^2 - z_{k-1}^2)
+        N_r = sum_k Qbar_k e_xy,k (z_k - z_{k-1})
+        M_r = 1/2 sum_k Qbar_k e_xy,k (z_k^2 - z_{k-1}^2)
 
     Uses ``abd.Qbar`` so degraded plies (progressive failure) are handled.
     """
-    m = lam.material
-    dT = m.dT_cure if dT is None else dT
-    a_xy = thermal_expansion_global(m, lam.angles)  # (n,3)
+    e_xy = free_strain_global(lam.material, lam.angles)  # (n,3)
     z = lam.z
-    f = np.einsum("kij,kj->ki", abd.Qbar, a_xy) * dT
-    N_th = (f * (z[1:] - z[:-1])[:, None]).sum(0)
-    M_th = 0.5 * (f * (z[1:] ** 2 - z[:-1] ** 2)[:, None]).sum(0)
-    return N_th, M_th
+    f = np.einsum("kij,kj->ki", abd.Qbar, e_xy)
+    N_r = (f * (z[1:] - z[:-1])[:, None]).sum(0)
+    M_r = 0.5 * (f * (z[1:] ** 2 - z[:-1] ** 2)[:, None]).sum(0)
+    return N_r, M_r
 
 
-def thermal_expansion_global(m: Lamina, theta_deg) -> np.ndarray:
-    """Ply thermal expansion [alpha_x, alpha_y, alpha_xy] (engineering shear)."""
+def free_strain_global(m: Lamina, theta_deg) -> np.ndarray:
+    """Free hygrothermal ply strain [e_x, e_y, g_xy] (engineering shear)."""
     th = np.deg2rad(np.atleast_1d(np.asarray(theta_deg, float)))
     c, s_ = np.cos(th), np.sin(th)
-    a1, a2 = m.alpha1, m.alpha2
+    a1, a2 = m.eps1_free, m.eps2_free
     return np.stack([a1 * c * c + a2 * s_ * s_, a1 * s_ * s_ + a2 * c * c,
                      2 * c * s_ * (a1 - a2)], -1)
+
+
+def has_free_strain(m: Lamina) -> bool:
+    return m.eps1_free != 0.0 or m.eps2_free != 0.0
 
 
 @dataclass
@@ -169,26 +171,28 @@ class CLTResult:
 
 
 def solve(lam: Laminate, N: Sequence[float], M: Sequence[float] = (0.0, 0.0, 0.0),
-          abd: Optional[ABD] = None, dT: float = 0.0) -> CLTResult:
+          abd: Optional[ABD] = None, residual: bool = False) -> CLTResult:
     """Solve the CLT equations for applied line loads N [N/mm], moments M [N]
-    and a uniform temperature change ``dT`` [K] (0 = purely mechanical).
+    and, with ``residual``, the free hygrothermal ply strains of the
+    (conditioned) material (False = purely mechanical).
 
     Returned strains are total strains; ply stresses are computed from the
-    mechanical (stress-producing) strains eps - alpha dT, and the local
-    strains ``strain_local`` are those mechanical strains.
+    stress-producing strains eps - e_free, and the local strains
+    ``strain_local`` are those stress-producing strains.
     """
     abd = abd_matrices(lam) if abd is None else abd
     load = np.concatenate([np.asarray(N, float), np.asarray(M, float)])
-    if dT != 0.0:
-        N_th, M_th = thermal_resultants(lam, abd, dT)
-        load = load + np.concatenate([N_th, M_th])
+    residual = residual and has_free_strain(lam.material)
+    if residual:
+        N_r, M_r = residual_resultants(lam, abd)
+        load = load + np.concatenate([N_r, M_r])
     defo = np.linalg.solve(abd.matrix, load)
     eps0, kappa = defo[:3], defo[3:]
 
     zp = np.stack([lam.z[:-1], lam.z[1:]], axis=1)  # (n,2)
     eps_g = eps0[None, None, :] + zp[..., None] * kappa[None, None, :]
-    if dT != 0.0:
-        eps_g_mech = eps_g - thermal_expansion_global(lam.material, lam.angles)[:, None, :] * dT
+    if residual:
+        eps_g_mech = eps_g - free_strain_global(lam.material, lam.angles)[:, None, :]
     else:
         eps_g_mech = eps_g
     eps_l = global_to_local_strain(eps_g_mech, lam.angles[:, None])

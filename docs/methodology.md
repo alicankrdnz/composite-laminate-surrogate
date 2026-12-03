@@ -32,21 +32,46 @@ Effective constants use the blocks of the **full inverse**
 `[[a, b], [bᵀ, d]] = ABD⁻¹` (`Ex = 1/(h a11)`, flexural `Exf = 12/(h³ d11)`),
 which is correct for `B ≠ 0`; for symmetric laminates it reduces to `A⁻¹`, `D⁻¹`.
 
-**Cure residual stresses.** Each lamina has `α1`, `α2` and a stress-free →
-service temperature change `ΔT` (−120 K carbon/epoxy, −80 K glass/epoxy,
-−70 K effective for Kevlar/epoxy: linear-elastic CLT overestimates residual
-stresses because of viscoelastic relaxation, and with −100 K practically every
-Kevlar cross-ply would crack in cure, σ2 = 30.4 MPa ≥ Yt = 30 MPa).
+**Hygrothermal residual stresses and service environment.** Every row has a
+service environment (temperature `T` and equilibrium moisture content `M`,
+nominal design inputs). The free ply strains relative to the stress-free state
+are
 
 ```
-α_xy,k = (α1 m² + α2 n², α1 n² + α2 m², 2mn(α1 − α2))
-N_th = Σ Q̄_k α_xy,k ΔT (z_k − z_{k−1})      M_th = ½ Σ Q̄_k α_xy,k ΔT (z_k² − z_{k−1}²)
-σ_k = Q̄_k (ε⁰ + zκ − α_xy,k ΔT)
+e_i = α_i (T − T_sf) + β_i M/100            (i = 1, 2;  T_sf = cure temperature)
+N_r = Σ Q̄_k e_xy,k (z_k − z_{k−1})      M_r = ½ Σ Q̄_k e_xy,k (z_k² − z_{k−1}²)
+σ_k = Q̄_k (ε⁰ + zκ − e_xy,k)
 ```
+
+Cooling from cure puts the matrix into transverse tension; absorbed moisture
+swells it and relieves (or reverses) the residual stress. Matrix-dominated
+properties (E2, G12, Yt, Yc, S) follow Chamis' hygrothermal law (NASA
+TM-83320): `Tg,wet = (0.005 M² − 0.10 M + 1) Tg,dry`,
+`P/P0 = √((Tg,wet − T)/(Tg,dry − T0))` (°F, T0 = 70 °F), clipped to
+[0.2, 1.25]; it is exactly 1 at the reference condition (21 °C, dry).
+`β1 = 0`, `β2 = 0.6` (Kaw, Tab. 2.1, carbon and glass/epoxy; swelling per unit
+moisture is only weakly material dependent, Sandia study on Kevlar 49 /
+S2-glass / AS-3501, so the same values are used for Kevlar/epoxy).
+
+| material | T_sf (cure) | Tg,dry | M_max |
+|---|---|---|---|
+| T300/5208, AS4/3501-6 | 177 °C | 210 / 200 °C | 1.5 / 1.6 % |
+| IM7/8552 | 180 °C | 200 °C | 1.1 % |
+| E-glass/epoxy, Kevlar49/epoxy | 120 °C | 130 °C | 1.2 / 3.5 % |
+
+These replace the former *effective* ΔT values (−120 K carbon, −80 K glass,
+−70 K Kevlar), which were tuned so that linear-elastic residual stresses
+would not crack Kevlar cross-plies in cure. With the physical ΔT a ply whose
+matrix fails under the residual stress alone (e.g. a cold, dry Kevlar
+cross-ply) is now treated as **transversely cracked before loading**: it is
+discounted (E2, G12, ν12 × 10⁻³), the residual field is recomputed until no
+further ply cracks, and the cracked plies are checked only for fibre failure
+(about 7 % of the Kevlar rows, 0 % of the others in a 600-design sample). The
+dataset samples `T ∈ U(−55, 70) °C` and `M ∈ U(0, M_max)`.
 
 The residual and mechanical solutions are superposed; residual stresses are
 self-equilibrated (tested: `Σ σ_res t = 0`; a single-orientation laminate has
-none; for a T300/5208 `[0/90]s` the transverse residual stress is +25.5 MPa).
+none; moisture reduces the residual stress of a cross-ply).
 
 **Verification** (`tests/test_clt.py`, `tests/test_physics.py`): isotropic plate,
 rotation invariants, in-plane isotropy of `[0/±45/90]s`, `B` of symmetric /
@@ -107,9 +132,59 @@ only on rows that can buckle. Verified: isotropic square plate,
 uniaxial `N_cr = 4π²D/b²` (exact), specially orthotropic Navier solution
 (exact), shear coefficient 9.33 (literature 9.34).
 
-**Structural safety factor** `SF = min(SF_mat, λ_cr)`, with the governing mode
-reported. The 200 mm panel represents a stiffener bay; a 500 × 500 mm
-unstiffened panel would be buckling-critical in nearly every compressive case.
+**Post-buckling capacity.** A buckled plate keeps carrying load through its
+supported edges (effective width, von Kármán / Marguerre). The ultimate load
+factor is estimated as `λ_pb = √(λ_cr · λ_mat)` for `λ_cr < λ_mat` (the edge
+strip reaches the material failure load while the buckled centre carries
+only the buckling stress), `λ_mat` otherwise.
+
+**Free-edge delamination** (`analysis.free_edge_delamination`). Near a
+traction-free edge the ply-stress mismatch of every sublaminate must be
+transferred through the interface below it. A free edge exists parallel to a
+principal direction of `N`, so each principal load is checked on its own as
+a uniaxial load (this recovers the straight-edge coupon). For the sublaminate
+above an interface, equilibrium of the edge boundary layer gives the shear
+forces `F_n = Σ σ_nn,k t_k`, `F_t = Σ σ_nt,k t_k` and the peeling moment
+`M_z = Σ σ_nn,k t_k (z̄_k − z_i)`. With an exponential boundary layer of decay
+length `λ = κ h` and the Kim & Soni average over one ply thickness `b0`:
+
+```
+τ = F (1 − e^{−b0/λ}) / b0        σ_z = M_z e^{−b0/λ} / λ²
+(⟨σ_z⟩/Zt)² + (τ_nz/S13)² + (τ_tz/S13)² = 1     (Zt = Yt, S13 = S12)
+```
+
+residual (constant) + mechanical (scaled) parts, smallest positive root over
+all interfaces and both principal edges. `κ = 0.5` was calibrated on one
+experiment (O'Brien laminate A, below) and validated on two others.
+
+**Structural safety factor** `SF = min(SF_mat, λ_cr, λ_delam)` (buckling not
+allowed below ultimate load) and **collapse safety factor**
+`SF_collapse = min(λ_pb, λ_delam)` (buckling allowed), with the governing mode
+(material / buckling / delamination) reported. The 200 mm panel represents a
+stiffener bay; a 500 × 500 mm unstiffened panel would be buckling-critical in
+nearly every compressive case.
+
+**Validation against experiments** (`scripts/validate_experiments.py`,
+`data/experimental/benchmarks.json`, solver only):
+
+| experiment | quantity | test | solver | error |
+|---|---|---|---|---|
+| O'Brien (NASA TM-84592) [±45/0/90]s T300/5208 | delamination onset strain, interface | 0.0057, 0/90 | 0.0058, 0/90 | +2 % (calibration) |
+| O'Brien [45/0/−45/90]s | onset strain, interface | 0.0065, −45/90 | 0.0062, −45/90 | −5 % |
+| O'Brien [0/±45/90]s | onset strain, interface | 0.0073, −45/90 | 0.0066, −45/90 | −10 % |
+| Rail shear T300/976 [0₆/90₆]s (Sleight et al.) | final failure Nxy | 117.0 N/mm | 95.0 N/mm | −19 % |
+| Starnes & Rouse C4, T300/5208, compression | buckling load | ≈ 259 N/mm (from figure) | 240 N/mm | −7 % |
+| Starnes & Rouse C4 | collapse load | 568.4 N/mm | 653.7 N/mm | +15 % |
+
+The delamination model finds the observed interface and the observed order
+of the three laminates. The rail-shear strength is underpredicted because the
+linear-elastic analysis has no shear non-linearity or in-situ strength
+increase and includes the residual stress. The collapse estimate is 15 %
+unconservative; the test panel failed by transverse shear at the buckle node
+line, which the effective-width model does not represent (a nonlinear FE
+analysis with Hashin's criterion is +7 %). The surrogate is compared where its
+inputs are inside the training space (O'Brien, rail shear); panel C4 has a
+different plate size than the training data.
 
 ## 4. Dataset: nominal design vs. manufactured specimen (`dataset.py`, `materials.py`)
 
@@ -159,25 +234,28 @@ the worst-predicted 70 % (+ 30 % random) of 6,000 rows are added
 fi_max and the transformed inverse buckling load); the ensemble is fine-tuned
 and the next round searches with it (2 rounds). Test and stress-test designs
 are excluded from the candidates; new designs go 85/15 % to train/validation.
-Data pipeline: `rebuild_thesis_data.py` (relabel the random design set) →
-`adaptive_sampling.py` (augmented set v4) → `train_and_evaluate.py`.
+Data pipeline: `rebuild_thesis_data.py` (relabel the random design set, v5_base) →
+`adaptive_sampling.py` (augmented set v5) → `train_and_evaluate.py`.
 
 ## 5. Surrogate models (`laminate_surrogate/models.py`)
 
 Inputs (nominal only): per-ply `cos2θ, sin2θ, cos4θ, sin4θ`, mask, `z/h`, `t/t_ref`;
-scalars: log moduli and strengths, ν12, Vf, ρ, t, n, log h, α1, α2, ΔT, `N`,
-`N/h`, log|N|. Outputs: 16 scalar targets (incl. the inverse buckling load
-`q = 1/N_cr`, transformed as `log(1 + q · 100 N/mm)`; `q` is clipped at 0 when
-inverting), 4 per-ply targets (σ1, σ2, τ12, log R) and a per-ply critical-ply
-logit. Derived: `N_cr = 1/q` (∞ for `q = 0`), buckling factor `N_cr/|N|` and the
-structural SF `min(SF, N_cr/|N|)`.
+scalars: log moduli and strengths (conditioned to the service environment),
+ν12, Vf, ρ, t, n, log h, α1, α2, service temperature, moisture content, free
+ply strains e1, e2, `N`, `N/h`, log|N|. Outputs: 17 scalar targets (incl. the
+inverse buckling and delamination loads `q = 1/N_cr`, `1/N_delam`, transformed
+as `log(1 + q · 100 N/mm)`; `q` is clipped at 0 when inverting), 4 per-ply
+targets (σ1, σ2, τ12, log R) and a per-ply critical-ply logit. Derived:
+`N_cr = 1/q` (∞ for `q = 0`), buckling and delamination factors, the
+structural SF `min(SF, N_cr/|N|, N_delam/|N|)`, the post-buckling factor and
+the collapse SF, all with the solver's formulas.
 
 **Physical structure enforced by construction (all networks).**
 
 | quantity | construction | property |
 |---|---|---|
 | Ex, Ey, Gxy, A, D | load-free trunk (layup + material only) | load-independent |
-| FPF, LPF, 1/N_cr | layup + load **direction** `N/|N|` only | invariant under N → cN |
+| FPF, LPF, 1/N_cr, 1/N_delam | layup + load **direction** `N/|N|` only | invariant under N → cN |
 | safety factor | `FPF / |N|` | exact identity |
 | max strain, displacement | `|N| · f(layup, direction)` | exactly linear in N |
 | LPF | `FPF · exp(softplus(·))` | `LPF ≥ FPF` always |
@@ -193,7 +271,7 @@ structural SF `min(SF, N_cr/|N|)`.
 
 **Physics-informed hybrid.** Learned, load-free: the in-plane compliance
 `a* = h E2 A⁻¹ = L Lᵀ` (Cholesky), a per-ply residual stress
-`σ_res,k = E2|α2 − α1||ΔT| · g(ply_k, laminate)` that depends on `|z|`
+`σ_res,k = E2|e2 − e1| · g(ply_k, laminate)` that depends on `|z|`
 (mid-plane symmetric by construction) and is projected onto self-equilibrated
 fields (rotated to laminate axes, thickness-weighted mean removed, rotated
 back), so `Σ σ_res,k t_k = 0` and, by symmetry, `Σ σ_res,k z_k t_k = 0` hold
@@ -204,7 +282,7 @@ with residual stress (quadratic root). The ground truth uses Hashin, the
 specimen's `B ≠ 0` and hidden scatter, so the physics is only *approximate*:
 a learned, bounded correction `log R_k = log R_TW,k + δ_k(ply, laminate,
 direction)` closes the gap; `fi_max` (a Hashin index, tied to the SF as in
-the table above) and the inverse buckling load come from data heads. The model therefore does not replicate the data
+the table above) and the inverse buckling and delamination loads come from data heads. The model therefore does not replicate the data
 generator (no circularity). A unit test checks that, for idealised data
 (no scatter, no residual stress, Tsai-Wu) and the true compliance, the
 zero-initialised model reproduces the solver exactly.
@@ -249,7 +327,8 @@ equilibrium with nominal thicknesses, so its ply-level values are not zero.
 
 NSGA-II with Deb's constrained domination. Objectives: areal mass (exact),
 −stiffness, −FPF load, max failure index (surrogate). Constraints:
-displacement and **structural** safety factor (material and buckling) with a 5 %
+displacement and **structural** safety factor (material, buckling and
+free-edge delamination) with a 5 %
 surrogate margin, thickness, ply count, angle set, optional balance
 (`A16 = A26 = 0`, exact), and a validity constraint keeping `|N|/h` inside the
 training range. Every Pareto design is re-analysed with the solver
@@ -257,10 +336,16 @@ training range. Every Pareto design is re-analysed with the solver
 
 ## 8. Limitations
 
-* Thin-plate CLT: no interlaminar / free-edge stresses, no geometric
-  non-linearity or post-buckling; linear (Ritz) buckling of a simply supported
-  panel only.
-* Linear-elastic residual stresses with an effective ΔT; no moisture.
+* Thin-plate CLT. Interlaminar stresses only through the closed-form
+  free-edge estimate (one calibrated parameter, validated on three coupons);
+  no delamination growth, impact or notch effects. Linear (Ritz) buckling of
+  a simply supported panel; post-buckling capacity from an effective-width
+  formula, not a geometrically non-linear analysis (+15 % vs. one test).
+* Linear-elastic hygrothermal residual stresses (stress-free temperature =
+  cure temperature, equilibrium moisture, no viscoelastic relaxation);
+  Chamis' empirical degradation law; representative T_sf, Tg and M_max.
+* No in-situ strength increase of embedded plies and no shear non-linearity
+  (rail-shear failure −19 % vs. test).
 * The ply-discount LPF model is an engineering estimate, not damage mechanics.
 * Material and thermal data are representative textbook values; tolerance
   levels are typical, not measured for a specific process.

@@ -160,7 +160,10 @@ def test_coupled_sampler_and_design_labelling():
     design = [{"half": halves[0], "material": m, "N": N, "cfg_id": 7}]
     # without hidden variability the label is the nominal analysis
     df = label_designs(design, n_workers=1, settings=default_settings(uncertainty=False))
-    ref = analyze_laminate(symmetric(halves[0], m), N)
+    from laminate_surrogate.dataset import row_environment
+    env = row_environment(m, 42, 7, 0, default_settings(uncertainty=False))
+    ref = analyze_laminate(symmetric(halves[0], m), N, env=env)
+    assert np.isclose(df["T_service"].iloc[0], env.T_service)
     assert np.isclose(df["safety_factor"].iloc[0], ref["safety_factor"])
     assert np.isclose(df["lpf_load"].iloc[0], ref["lpf_load"])
     assert np.isclose(df["structural_sf"].iloc[0], ref["structural_sf"])

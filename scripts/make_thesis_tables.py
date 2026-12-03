@@ -29,9 +29,14 @@ T = {"structural_sf": "Yapısal emniyet katsayısı (SF)", "safety_factor": "Mal
      "buckling_load": "Burkulma yükü N_cr [N/mm] (yalnız burkulan)",
      "fi_max": "Maks. hasar indeksi", "Ex": "Ex [MPa]", "Ey": "Ey [MPa]", "Gxy": "Gxy [MPa]",
      "A11": "A11 [N/mm]", "D11": "D11 [N·mm]", "max_displacement": "Maks. yer değiştirme [mm]",
-     "max_abs_strain": "Maks. birim şekil değiştirme"}
-TARGETS = ["structural_sf", "safety_factor", "fpf_load", "lpf_load", "buckling_inv",
-           "buckling_load", "fi_max", "Ex", "Gxy", "D11", "max_displacement", "max_abs_strain"]
+     "max_abs_strain": "Maks. birim şekil değiştirme",
+     "collapse_sf": "Göçme SF (burkulma-sonrası izinli)",
+     "delam_inv": "Ters delaminasyon yükü 1/N_d [mm/N] (tüm örnekler)",
+     "delamination_load": "Delaminasyon yükü N_d [N/mm] (oluşan örnekler)"}
+TARGETS = ["structural_sf", "collapse_sf", "safety_factor", "fpf_load", "lpf_load",
+           "buckling_inv", "buckling_load", "delam_inv", "fi_max", "Ex", "Gxy", "D11",
+           "max_displacement", "max_abs_strain"]
+MODES = {"buckling": "burkulma", "material": "malzeme hasarı", "delamination": "delaminasyon"}
 LOADS = {"combined": "birleşik", "uniaxial_x": "tek eksenli x", "uniaxial_y": "tek eksenli y",
          "biaxial": "iki eksenli", "shear": "kayma", "random": "rastgele",
          "design": "tasarım (optimizasyon)"}
@@ -109,8 +114,7 @@ def main(argv=None):
     rows += [[f"Kaynak: {SOURCES.get(a, a)}", pct(b)] for a, b in src.values]
     rows += [[f"Malzeme: {a}", pct(b)] for a, b in mat.values]
     rows += [[f"Yük tipi: {LOADS.get(a, a)}", pct(b)] for a, b in lt.values]
-    rows += [[f"Belirleyici mod: {'burkulma' if a == 'buckling' else 'malzeme hasarı'}", pct(b)]
-             for a, b in gm.values]
+    rows += [[f"Belirleyici mod: {MODES.get(a, a)}", pct(b)] for a, b in gm.values]
     rows += [[f"Kritik hasar modu: {'matris' if a == 'matrix' else 'lif'}", pct(b)]
              for a, b in cm.values]
     md += ["\n## Tablo 1. Veri seti özeti\n\n", table(["Özellik", "Değer"], rows)]
@@ -293,6 +297,49 @@ def main(argv=None):
     md += ["\n## Tablo 14. Doğrulama örnekleri (vekil model ve CLT)\n\n",
            table(["Durum", "Malzeme", "İstifleme", "Yapısal SF (CLT)", "Yapısal SF (vekil)",
                   "SF hata [%]", "FPF (CLT) [N/mm]", "FPF (vekil) [N/mm]", "FPF hata [%]"], rows)]
+
+    # 15 delamination
+    if "delam_inv" in r2.index:
+        dg = "delamination_load_governing" in r2.index
+        rows = [[M[m], f(r2.loc["delam_inv", m]),
+                 f(r2t.loc["delamination_load", m]) if "delamination_load" in r2t.index else "–",
+                 f(100 * tm[(tm.model == m) & (tm.target == "delamination_load")]
+                   ["median_rel_err"].iloc[0], 1)
+                 if ((tm.model == m) & (tm.target == "delamination_load")).any() else "–",
+                 f(r2.loc["delamination_load_governing", m]) if dg else "–",
+                 f(r2.loc["collapse_sf", m]) if "collapse_sf" in r2.index else "–"]
+                for m in ORDER]
+        md += ["\n## Tablo 15. Serbest kenar delaminasyonu ve burkulma-sonrası göçme (test)\n\n",
+               table(["Model", "R² 1/N_d (tüm örnekler)", "R² log N_d (oluşan)",
+                      "Medyan bağıl hata N_d [%]", "R² N_d (delaminasyon belirleyici)",
+                      "R² göçme SF"], rows),
+               "\nN_d: serbest kenar delaminasyon başlangıç yükü (Kim-Soni ortalama gerilme, "
+               "kuadratik kriter). Göçme SF: burkulma-sonrası taşıma kapasitesi (etkin genişlik) "
+               "ile delaminasyonun küçüğü.\n"]
+    # 16 experiments
+    ev = R / "experimental_validation.csv"
+    if ev.exists():
+        e = pd.read_csv(ev)
+        QTY = {"delamination onset strain": "Delaminasyon başlangıç birim şekil değiştirmesi",
+               "final failure Nxy [N/mm]": "Son hasar Nxy [N/mm]",
+               "buckling load |Nx| [N/mm]": "Burkulma yükü |Nx| [N/mm]",
+               "collapse load |Nx| [N/mm]": "Göçme yükü |Nx| [N/mm]"}
+        ROLE = {"calibration": "kalibrasyon", "validation": "doğrulama",
+                "validation (exp. read from figure)": "doğrulama (deney değeri grafikten)"}
+        dig = lambda v: f(v, 4) if abs(v) < 1 else f(v, 1)  # noqa: E731
+        rows = [[r["case"], QTY.get(r["quantity"], r["quantity"]), dig(r["experiment"]),
+                 dig(r["solver"]), f(r["solver_err_pct"], 1),
+                 dig(r["surrogate"]) if "surrogate" in e and pd.notna(r.get("surrogate")) else "–",
+                 f(r["surrogate_err_pct"], 1)
+                 if "surrogate_err_pct" in e and pd.notna(r.get("surrogate_err_pct")) else "–",
+                 ROLE.get(r["role"], r["role"])] for _, r in e.iterrows()]
+        md += ["\n## Tablo 16. Yayımlanmış deneylerle karşılaştırma\n\n",
+               table(["Deney", "Büyüklük", "Deney", "Çözücü", "Hata [%]", "Vekil model",
+                      "Hata [%]", "Rol"], rows),
+               "\nKaynaklar: O'Brien, NASA TM-84592 (1983); Sleight, Knight & Wang, "
+               "AIAA-97-1187 (Shahid ray-kesme deneyi; Starnes & Rouse C4 paneli). "
+               "Ayrıntılar `data/experimental/benchmarks.json` dosyasındadır. C4 panelinin "
+               "boyutu eğitim verisinin dışında olduğundan vekil model için değerlendirilmemiştir.\n"]
 
     out = resolve(args.out)
     out.write_text("".join(md), encoding="utf-8")

@@ -8,8 +8,10 @@ Nominal design inputs vs. hidden specimen
     *manufactured specimen* drawn with hidden tolerances (ply misalignment,
     ply-thickness and Vf variation, Weibull strength scatter, see
     :class:`materials.Tolerances`); the ground truth is computed for that
-    specimen (CLT incl. B != 0, cure residual stresses, Hashin, progressive
-    failure, plate buckling). The specimen values are stored in ``act_*``
+    specimen (CLT incl. B != 0, hygrothermal residual stresses, Hashin,
+    progressive failure, plate buckling and post-buckling capacity, free-edge
+    delamination). Every row also has a service environment (temperature and
+    moisture content, a nominal design input). The specimen values are stored in ``act_*``
     columns for traceability only and must never be used as features.
     ``uncertainty: false`` reproduces the idealised, noise-free dataset.
 
@@ -40,20 +42,32 @@ from .analysis import BUCKLING_PANEL, analyze_laminate
 from .failure import CRITERIA
 from .laminate import (DEFAULT_ANGLES, Laminate, LaminateGenerator, coupled_half_stack,
                        random_half_stack, stacking_signature, symmetric)
-from .materials import (MATERIAL_NAMES, Lamina, Tolerances, material_at_vf, sample_material,
+from .materials import (INPUT_KEYS, MATERIAL_NAMES, Environment, Lamina, Tolerances,
+                        design_inputs, material_at_vf, sample_environment, sample_material,
                         sample_specimen)
 
 LOAD_TYPES = ("uniaxial_x", "uniaxial_y", "shear", "biaxial", "combined")
-MAT_KEYS = ("Vf", "E1", "E2", "G12", "nu12", "Xt", "Xc", "Yt", "Yc", "S", "rho", "t_ply",
-            "alpha1", "alpha2", "dT_cure")
+MAT_KEYS = INPUT_KEYS + ("T_service", "moisture", "hyg_retention")
 ACT_KEYS = ("Vf", "E1", "E2", "G12", "Xt", "Xc", "Yt", "Yc", "S")
 SPECIMEN_SALT = 99
+ENV_SALT = 77
+
+
+def row_environment(material: Lamina, seed: int, cfg_id: int, case: int,
+                    settings: Dict) -> Environment:
+    """Service environment of one row (deterministic; fixed 21 C dry if the
+    settings disable environment sampling)."""
+    if not settings.get("environment", True):
+        return Environment()
+    rng = np.random.default_rng([int(seed), int(cfg_id), int(case), ENV_SALT])
+    return sample_environment(rng, material)
 
 
 def default_settings(**over) -> Dict:
     """Physics / uncertainty settings shared by every labelling routine."""
     s = {"criterion": "hashin", "thermal": True, "buckling_panel": tuple(BUCKLING_PANEL),
-         "uncertainty": True, "tolerances": asdict(Tolerances())}
+         "uncertainty": True, "tolerances": asdict(Tolerances()), "environment": True,
+         "delamination": True}
     s.update({k: v for k, v in over.items() if v is not None})
     if s.get("buckling_panel") is not None:
         s["buckling_panel"] = tuple(s["buckling_panel"])
@@ -97,23 +111,25 @@ def make_specimen(nominal: Laminate, seed: int, cfg_id: int, case: int,
     return Laminate(ang, mat, t)
 
 
-def analyze_row(nominal: Laminate, N, seed: int, cfg_id: int, case: int, settings: Dict):
-    """(specimen, ground-truth result) for one row."""
+def analyze_row(nominal: Laminate, N, seed: int, cfg_id: int, case: int, settings: Dict,
+                env: Optional[Environment] = None):
+    """(specimen, environment, ground-truth result) for one row."""
     spec = make_specimen(nominal, seed, cfg_id, case, settings)
+    env = env or row_environment(nominal.material, seed, cfg_id, case, settings)
     res = analyze_laminate(spec, N, criterion=settings["criterion"],
                            thermal=settings["thermal"],
-                           buckling_panel=settings["buckling_panel"])
-    return spec, res
+                           buckling_panel=settings["buckling_panel"], env=env,
+                           delamination=settings.get("delamination", True))
+    return spec, env, res
 
 
 def _flatten(cfg_id: int, case: int, nom: Laminate, spec: Laminate, half, load: Dict,
-             res: Dict, max_plies: int) -> Dict:
+             res: Dict, max_plies: int, env: Optional[Environment] = None) -> Dict:
     m = nom.material
     row: Dict = {"config_id": cfg_id, "group": stacking_signature(half), "load_case": case,
                  "material": m.name, "balanced": int(nom.is_balanced())}
-    # ---- nominal design inputs
-    for k in MAT_KEYS:
-        row[k] = getattr(m, k)
+    # ---- nominal design inputs (properties conditioned to the service environment)
+    row.update(design_inputs(m, env))
     row["n_plies"] = nom.n_plies
     row["thickness"] = nom.thickness
     row["areal_mass"] = nom.areal_mass
@@ -148,7 +164,9 @@ def _flatten(cfg_id: int, case: int, nom: Laminate, spec: Laminate, half, load: 
     for k in ("Ex", "Ey", "Gxy", "nuxy", "Exf", "Eyf", "max_abs_strain", "max_displacement",
               "fi_max", "safety_factor", "fpf_load_factor", "fpf_load", "critical_ply",
               "lpf_load_factor", "lpf_load", "lpf_max_strain", "buckling_load_factor",
-              "buckling_load", "structural_sf", "governing_mode"):
+              "buckling_load", "postbuckling_load_factor", "collapse_sf",
+              "delamination_load_factor", "delamination_load", "delamination_interface",
+              "delamination_edge", "n_cracked_plies", "structural_sf", "governing_mode"):
         row[k] = res.get(k, np.nan)
     row["eps_x"], row["eps_y"], row["gamma_xy"] = (float(v) for v in res["eps0"])
     row["kappa_x"], row["kappa_y"], row["kappa_xy"] = (float(v) for v in res["kappa"])
@@ -192,8 +210,8 @@ def generate_config(cfg_id: int, seed: int, n_load_cases: int, gen_kwargs: Dict,
     rows = []
     for case in range(n_load_cases):
         load = sample_load(rng, nom.thickness, stress_range)
-        spec, res = analyze_row(nom, load["N"], seed, cfg_id, case, settings)
-        rows.append(_flatten(cfg_id, case, nom, spec, half, load, res, gen.max_plies))
+        spec, env, res = analyze_row(nom, load["N"], seed, cfg_id, case, settings)
+        rows.append(_flatten(cfg_id, case, nom, spec, half, load, res, gen.max_plies, env))
     return rows
 
 
@@ -206,14 +224,18 @@ def _worker(args):
 
 
 def _clean(df: pd.DataFrame, verbose: bool, what: str) -> pd.DataFrame:
-    """Drop rows with non-finite outputs or a laminate already cracked by the
-    cure residual stresses alone (safety factor 0)."""
+    """Drop rows with non-finite outputs or a laminate that already fails
+    (fibre failure or delamination) under the residual stresses alone (safety
+    factor 0). Infinite delamination loads (no interlaminar stress) are valid."""
     n0 = len(df)
     num = df.select_dtypes(include=[np.number]).drop(
         columns=[c for c in df.columns
-                 if c.startswith(("angle_", "act_angle_", "s1_", "s2_", "t12_", "R_"))])
+                 if c.startswith(("angle_", "act_angle_", "s1_", "s2_", "t12_", "R_"))
+                 or c in ("delamination_load_factor", "delamination_load")])
     ok = np.isfinite(num.to_numpy()).all(axis=1)
     cure = df["safety_factor"].to_numpy() <= 1e-9
+    if "structural_sf" in df:
+        cure |= df["structural_sf"].to_numpy() <= 1e-9
     df = df[ok & ~cure].reset_index(drop=True)
     if verbose and n0 - len(df):
         print(f"  {what}: rejected {int((~ok).sum())} non-finite and {int((ok & cure).sum())} "
@@ -231,12 +253,14 @@ def generate_dataset(n_configs: int = 10000, n_load_cases: int = 4, seed: int = 
                      n_workers: Optional[int] = None, start_id: int = 0,
                      verbose: bool = True, stack_mode: str = "random",
                      thermal: bool = True, buckling_panel=BUCKLING_PANEL,
-                     uncertainty: bool = True, tolerances: Optional[Dict] = None
+                     uncertainty: bool = True, tolerances: Optional[Dict] = None,
+                     environment: bool = True, delamination: bool = True
                      ) -> pd.DataFrame:
     """Generate the synthetic dataset. Use ``start_id`` to *expand* an existing set."""
     settings = default_settings(criterion=criterion, thermal=thermal,
                                 buckling_panel=buckling_panel, uncertainty=uncertainty,
-                                tolerances=tolerances)
+                                tolerances=tolerances, environment=environment,
+                                delamination=delamination)
     kw = dict(seed=seed, n_load_cases=n_load_cases, stack_mode=stack_mode, settings=settings,
               gen_kwargs=dict(allowed_angles=tuple(allowed_angles), min_plies=min_plies,
                               max_plies=max_plies, balanced_fraction=balanced_fraction),
@@ -264,8 +288,9 @@ def _label_one(d: Dict) -> Dict:
     nom = symmetric(d["half"], d["material"])
     load = {"N": np.asarray(d["N"], float), "load_type": d.get("load_type", "design")}
     case = d.get("load_case", 0)
-    spec, res = analyze_row(nom, load["N"], d["seed"], d["cfg_id"], case, d["settings"])
-    row = _flatten(d["cfg_id"], case, nom, spec, d["half"], load, res, d["max_plies"])
+    spec, env, res = analyze_row(nom, load["N"], d["seed"], d["cfg_id"], case, d["settings"],
+                                 d.get("env"))
+    row = _flatten(d["cfg_id"], case, nom, spec, d["half"], load, res, d["max_plies"], env)
     row["source"] = d.get("source", "")
     return row
 
@@ -281,7 +306,7 @@ def label_designs(designs: Sequence[Dict], criterion: str = "hashin", max_plies:
 
     Each design is a dict with ``half`` (half stack), ``material`` (nominal
     Lamina), ``N`` (load), ``cfg_id`` and optional ``load_type``, ``load_case``,
-    ``source``. A specimen is drawn per design (see :func:`make_specimen`).
+    ``source``, ``env`` (Environment; default: drawn from cfg_id / load_case). A specimen is drawn per design (see :func:`make_specimen`).
     Rows are returned in input order (cure-cracked specimens are kept here
     with safety factor 0; use :func:`_clean` to drop them).
     """
@@ -354,6 +379,9 @@ def validate_dataset(df: pd.DataFrame) -> Dict[str, bool]:
     if "structural_sf" in df.columns:
         checks["structural_sf_le_material_sf"] = bool(
             (df["structural_sf"] <= df["safety_factor"] * (1 + 1e-12)).all())
+        if "collapse_sf" in df.columns:
+            checks["structural_sf_le_collapse_sf"] = bool(
+                (df["structural_sf"] <= df["collapse_sf"] * (1 + 1e-12)).all())
         checks["voigt_bound_Ex"] = bool((df["Ex"] <= df["A11"] / df["act_thickness"] * (1 + 1e-9)).all()
                                         if "act_thickness" in df.columns else True)
     return checks
@@ -366,7 +394,9 @@ def write_dataset_summary(df: pd.DataFrame, results_dir, example_path=None) -> N
     res.mkdir(parents=True, exist_ok=True)
     df[["n_plies", "thickness", "Vf", "E1", "E2", "N_mag", "Ex", "fi_max", "safety_factor",
         "structural_sf", "buckling_load_factor", "fpf_load", "lpf_load", "max_displacement",
-        "act_angle_dev_rms", "act_B_norm"]].describe().to_csv(res / "dataset_summary.csv")
+        "act_angle_dev_rms", "act_B_norm"]
+       + [c for c in ("collapse_sf", "T_service", "moisture", "n_cracked_plies") if c in df]
+       ].describe().to_csv(res / "dataset_summary.csv")
     for col in ("material", "load_type", "source", "governing_mode", "critical_mode"):
         if col in df:
             df[col].value_counts().to_csv(res / f"dataset_{col}.csv")

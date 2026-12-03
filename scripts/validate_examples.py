@@ -67,12 +67,14 @@ def main(argv=None):
         r = {"case": name, "material": mat, "stacking": lam.stacking_string(),
              "Nx,Ny,Nxy [N/mm]": str(N)}
         for k, label in (("fi_max", "max FI"), ("safety_factor", "SF"),
-                         ("structural_sf", "structural SF"), ("buckling_load", "buckling load"),
+                         ("structural_sf", "structural SF"), ("collapse_sf", "collapse SF"),
+                         ("buckling_load", "buckling load"),
+                         ("delamination_load", "delamination load"),
                          ("fpf_load", "FPF load"), ("lpf_load", "LPF load"),
                          ("A11", "A11"), ("D11", "D11"), ("max_displacement", "disp")):
             truth = ref[k] if k in ref else (ref["A"][0, 0] if k == "A11" else ref["D"][0, 0])
-            if k == "buckling_load" and truth >= BUCKLING_CAP * (1 - 1e-9):
-                truth = np.inf  # the load cannot buckle the plate
+            if k in ("buckling_load", "delamination_load") and truth >= BUCKLING_CAP * (1 - 1e-9):
+                truth = np.inf  # the load cannot buckle / delaminate the plate
             pred_k = float(p[k][0])
             r[f"{label} CLT"] = truth
             r[f"{label} surrogate"] = pred_k

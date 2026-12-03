@@ -6,7 +6,9 @@ value is ever used as an input feature)
       cos 2θ, sin 2θ, cos 4θ, sin 4θ, presence mask, normalised mid-plane
       position z/h and relative thickness t/t_ref. Empty slots are zero.
     * Scalar tensor (B, S): lamina properties (log moduli / strengths, ν12,
-      Vf, ρ, t_ply), thermal data (alpha1, alpha2, cure dT), number of plies,
+      Vf, ρ, t_ply; matrix properties conditioned to the service environment),
+      hygrothermal data (alpha1, alpha2, service temperature, moisture content,
+      free ply strains e1, e2), number of plies,
       nominal thickness and the applied loads
       (N in N/mm and average stresses N/h in MPa).
 
@@ -28,7 +30,8 @@ import pandas as pd
 PLY_CHANNELS = ("cos2", "sin2", "cos4", "sin4", "mask", "z_rel", "t_rel")
 SCALAR_FEATURES = ("log_E1", "log_E2", "log_G12", "nu12", "log_Xt", "log_Xc", "log_Yt",
                    "log_Yc", "log_S", "Vf", "rho", "t_ply", "n_plies", "log_thickness",
-                   "alpha1_e6", "alpha2_e6", "dT_cure",
+                   "alpha1_e6", "alpha2_e6", "T_service", "moisture",
+                   "eps1_free_e6", "eps2_free_e6",
                    "Nx", "Ny", "Nxy", "sx_avg", "sy_avg", "sxy_avg", "log_N_mag")
 
 # name -> transform ("log" | "asinh" | "inv" | "none")
@@ -43,11 +46,14 @@ SCALAR_TARGETS: Dict[str, str] = {
     "max_abs_strain": "log",
     "max_displacement": "log",
     "buckling_inv": "inv",
+    "delam_inv": "inv",
 }
 # derived (not learned separately): buckling_load = 1 / buckling_inv,
-# structural_sf = min(safety_factor, buckling_load / |N|)
+# delamination_load = 1 / delam_inv,
+# structural_sf = min(safety_factor, buckling factor, delamination factor),
+# collapse_sf = min(post-buckling factor, delamination factor)
 BUCKLING_CAP = 1e6  # N/mm, "no buckling" sentinel of analysis.buckling_load
-INV_REF = 100.0  # N/mm, scale of the inverse buckling load transform
+INV_REF = 100.0  # N/mm, scale of the inverse load transforms
 PLY_TARGETS = ("s1", "s2", "t12", "R")
 STRESS_REF = 50.0  # MPa, scale inside asinh for ply stresses
 T_REF = 0.2  # mm
@@ -60,20 +66,47 @@ def buckling_inv(buckling_load: np.ndarray) -> np.ndarray:
     return np.where(b >= BUCKLING_CAP * (1 - 1e-9), 0.0, 1.0 / np.maximum(b, 1e-12))
 
 
-def derive_buckling(res: Dict[str, np.ndarray], N_mag: np.ndarray) -> None:
-    """Add buckling_load (inf = cannot buckle), buckling_load_factor and
-    structural_sf = min(SF, buckling factor) to a prediction dict in place."""
-    q = np.asarray(res["buckling_inv"], float)
+def inverse_load(load: np.ndarray) -> np.ndarray:
+    """1/N for a critical load that may be infinite (no delamination)."""
+    b = np.asarray(load, float)
+    return np.where(np.isfinite(b) & (b < BUCKLING_CAP * (1 - 1e-9)), 1.0 / np.maximum(b, 1e-12), 0.0)
+
+
+def postbuckling(lam_cr: np.ndarray, lam_mat: np.ndarray) -> np.ndarray:
+    """Effective-width ultimate load factor (analysis.postbuckling_factor, vectorised)."""
+    lam_cr, lam_mat = np.asarray(lam_cr, float), np.asarray(lam_mat, float)
+    return np.where(np.isfinite(lam_cr) & (lam_cr < lam_mat),
+                    np.sqrt(np.maximum(lam_cr, 0.0) * lam_mat), lam_mat)
+
+
+def derive_structural(res: Dict[str, np.ndarray], N_mag: np.ndarray) -> None:
+    """Add buckling / delamination loads and factors (inf = does not occur),
+    structural_sf, postbuckling_load_factor and collapse_sf to a prediction dict
+    in place (consistent with analysis.analyze_laminate by construction)."""
+    n = np.maximum(N_mag, 1e-12)
+    sf = np.asarray(res["safety_factor"], float)
     with np.errstate(divide="ignore"):
-        res["buckling_load"] = np.where(q > 0, 1.0 / np.maximum(q, 1e-300), np.inf)
-        res["buckling_load_factor"] = res["buckling_load"] / np.maximum(N_mag, 1e-12)
-    res["structural_sf"] = np.minimum(res["safety_factor"], res["buckling_load_factor"])
+        for key, name in (("buckling_inv", "buckling"), ("delam_inv", "delamination")):
+            if key in res:
+                q = np.asarray(res[key], float)
+                res[f"{name}_load"] = np.where(q > 0, 1.0 / np.maximum(q, 1e-300), np.inf)
+                res[f"{name}_load_factor"] = res[f"{name}_load"] / n
+    lb = res.get("buckling_load_factor", np.full_like(sf, np.inf))
+    ld = res.get("delamination_load_factor", np.full_like(sf, np.inf))
+    res["structural_sf"] = np.minimum(np.minimum(sf, lb), ld)
+    res["postbuckling_load_factor"] = postbuckling(lb, sf)
+    res["collapse_sf"] = np.minimum(res["postbuckling_load_factor"], ld)
+
+
+derive_buckling = derive_structural  # backwards-compatible name
 
 
 def target_values(df: pd.DataFrame, name: str) -> np.ndarray:
     """Physical target column (derived columns are computed on the fly)."""
     if name == "buckling_inv" and name not in df.columns:
         return buckling_inv(df["buckling_load"].to_numpy(float))
+    if name == "delam_inv" and name not in df.columns:
+        return inverse_load(df["delamination_load"].to_numpy(float))
     return df[name].to_numpy(float)
 
 
@@ -115,16 +148,18 @@ def build_ply_features(angles: np.ndarray, t_ply: np.ndarray) -> np.ndarray:
 
 
 _RAW_INPUTS = ("E1", "E2", "G12", "nu12", "Xt", "Xc", "Yt", "Yc", "S", "Vf", "rho", "t_ply",
-               "n_plies", "thickness", "alpha1", "alpha2", "dT_cure", "Nx", "Ny", "Nxy")
+               "n_plies", "thickness", "alpha1", "alpha2", "T_service", "moisture",
+               "eps1_free", "eps2_free", "Nx", "Ny", "Nxy")
 
 
 def build_scalar_features(df: pd.DataFrame) -> np.ndarray:
     a = df[list(_RAW_INPUTS)].to_numpy(float)
-    (E1, E2, G12, nu12, Xt, Xc, Yt, Yc, S, Vf, rho, t, n, h, a1, a2, dT, Nx, Ny, Nxy) = a.T
+    (E1, E2, G12, nu12, Xt, Xc, Yt, Yc, S, Vf, rho, t, n, h, a1, a2, T, M, e1, e2,
+     Nx, Ny, Nxy) = a.T
     N_mag = np.sqrt(Nx ** 2 + Ny ** 2 + Nxy ** 2)
     return np.stack([np.log(E1), np.log(E2), np.log(G12), nu12, np.log(Xt), np.log(Xc),
                      np.log(Yt), np.log(Yc), np.log(S), Vf, rho, t, n, np.log(h),
-                     a1 * 1e6, a2 * 1e6, dT, Nx, Ny, Nxy,
+                     a1 * 1e6, a2 * 1e6, T, M, e1 * 1e6, e2 * 1e6, Nx, Ny, Nxy,
                      Nx / h, Ny / h, Nxy / h, np.log(np.maximum(N_mag, 1e-9))], axis=1)
 
 

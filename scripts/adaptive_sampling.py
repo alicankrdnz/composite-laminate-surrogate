@@ -58,7 +58,9 @@ def settings_of(cfg):
     return default_settings(criterion=d["criterion"], thermal=d.get("thermal", True),
                             buckling_panel=d.get("buckling_panel"),
                             uncertainty=d.get("uncertainty", True),
-                            tolerances=d.get("tolerances"))
+                            tolerances=d.get("tolerances"),
+                            environment=d.get("environment", True),
+                            delamination=d.get("delamination", True))
 
 
 def label(designs, cfg, start_id):
@@ -111,11 +113,11 @@ def save_ensemble(results, cfg, path, pre_state):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=str(resolve("configs/thesis.yaml")))
-    ap.add_argument("--source", default="data/laminate_dataset_v3.csv.gz",
+    ap.add_argument("--source", default="data/laminate_dataset_v5_base.csv.gz",
                     help="relabelled design set holding the random base rows")
-    ap.add_argument("--source-splits", default="data/splits_v3.json")
-    ap.add_argument("--out-dataset", default="data/laminate_dataset_v4.csv.gz")
-    ap.add_argument("--out-splits", default="data/splits_v4.json")
+    ap.add_argument("--source-splits", default="data/splits_v5_base.json")
+    ap.add_argument("--out-dataset", default="data/laminate_dataset_v5.csv.gz")
+    ap.add_argument("--out-splits", default="data/splits_v5.json")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--budget", type=int, default=6000, help="new training rows per round")
     ap.add_argument("--problems", type=int, default=30, help="design problems per round")

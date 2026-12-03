@@ -9,8 +9,9 @@ from laminate_surrogate.analysis import analyze_laminate
 from laminate_surrogate.buckling import buckling_load_factor, reduced_bending_stiffness
 from laminate_surrogate.dataset import generate_dataset, validate_dataset
 from laminate_surrogate.laminate import Laminate, symmetric
-from laminate_surrogate.materials import (CONSTITUENTS, MATERIAL_NAMES, Tolerances,
-                                          get_material, material_at_vf, sample_specimen)
+from laminate_surrogate.materials import (CONSTITUENTS, MATERIAL_NAMES, Environment, Tolerances,
+                                          at_environment, get_material, material_at_vf,
+                                          sample_specimen)
 
 T300 = get_material("T300/5208")
 
@@ -51,16 +52,16 @@ def test_balanced_flag_from_layup():
 
 # ------------------------------------------------------------- thermal / CLT
 def test_cure_residual_stresses_self_equilibrated_and_signed():
-    lam = symmetric([0, 90], T300)
+    lam = symmetric([0, 90], at_environment(T300, Environment(21.0, 0.0)))
     abd = clt.abd_matrices(lam)
-    res = clt.solve(lam, (0, 0, 0), (0, 0, 0), abd, T300.dT_cure)
+    res = clt.solve(lam, (0, 0, 0), (0, 0, 0), abd, residual=True)
     t = lam.thicknesses[:, None]
     assert np.allclose((res.stress_global.mean(axis=1) * t).sum(0), 0, atol=1e-9)
     # cooling: matrix of every ply in transverse tension, fibres in compression
     assert np.all(res.stress_local[..., 1] > 0) and np.all(res.stress_local[..., 0] < 0)
     # single-orientation laminate: free thermal contraction -> no residual stress
-    ud = symmetric([30, 30], T300)
-    r2 = clt.solve(ud, (0, 0, 0), (0, 0, 0), None, T300.dT_cure)
+    ud = symmetric([30, 30], at_environment(T300))
+    r2 = clt.solve(ud, (0, 0, 0), (0, 0, 0), None, residual=True)
     assert np.allclose(r2.stress_local, 0, atol=1e-9)
 
 
@@ -193,3 +194,93 @@ def test_physics_consistency_metrics_ground_truth():
                              verbose=False)
     assert ground_truth_consistency(noisy)["z_symmetry_error_MPa"] > 0.01
     assert isinstance(df, pd.DataFrame)
+
+
+# ------------------------------------------------- hygrothermal environment
+def test_environment_reference_and_moisture_relief():
+    from laminate_surrogate.materials import chamis_retention, free_strains
+    for name in MATERIAL_NAMES:
+        m = get_material(name)
+        # Chamis retention is exactly 1 at the reference condition (21 C, dry)
+        assert np.isclose(chamis_retention(m, Environment(21.0, 0.0)), 1.0)
+        hot_wet = chamis_retention(m, Environment(70.0, m.M_max))
+        assert hot_wet < chamis_retention(m, Environment(70.0, 0.0)) < 1.0
+        # cooling from cure contracts the matrix, absorbed moisture swells it
+        e2_dry = free_strains(m, Environment(21.0, 0.0))[1]
+        e2_wet = free_strains(m, Environment(21.0, m.M_max))[1]
+        assert e2_dry < 0 and e2_wet > e2_dry
+    lam = symmetric([0, 90], T300)
+    s_dry = analyze_laminate(lam, [0, 0, 0.0], env=Environment(21.0, 0.0), progressive=False)
+    s_wet = analyze_laminate(lam, [0, 0, 0.0], env=Environment(21.0, 0.6), progressive=False)
+    assert (np.abs(s_wet["ply_stress_residual"][:, 1]).max()
+            < np.abs(s_dry["ply_stress_residual"][:, 1]).max())
+
+
+def test_residual_cracking_discounts_plies_but_keeps_fibre_check():
+    from laminate_surrogate.analysis import condition, residual_cracking
+    kev = get_material("Kevlar49/epoxy")
+    lam = condition(symmetric([0, 90, 0, 90], kev), Environment(-55.0, 0.0))
+    state = residual_cracking(lam)
+    assert state.sum() > 0
+    r = analyze_laminate(symmetric([0, 90, 0, 90], kev), [100.0, 0, 0],
+                         env=Environment(-55.0, 0.0), progressive=False)
+    assert r["n_cracked_plies"] == int(state.sum()) and np.isfinite(r["safety_factor"])
+
+
+# ---------------------------------------------------- free-edge delamination
+def test_delamination_absent_without_ply_mismatch():
+    ud = symmetric([0, 0, 0], T300)
+    r = analyze_laminate(ud, [300.0, 0, 0], progressive=False)
+    assert np.isinf(r["delamination_load_factor"])
+
+
+def test_delamination_onset_matches_obrien_interfaces_and_order():
+    """O'Brien (NASA TM-84592, 1983): T300/5208 quasi-isotropic coupons in
+    tension delaminate at the 0/90 (A) and -45/90 (B, C) interfaces with onset
+    strain A < C < B."""
+    from dataclasses import replace
+    m = replace(T300, E1=134000.0, E2=10200.0, G12=5500.0, nu12=0.30, t_ply=0.14)
+    eps = {}
+    for key, half, below in (("A", [45, -45, 0, 90], 0), ("C", [45, 0, -45, 90], -45),
+                             ("B", [0, 45, -45, 90], -45)):
+        lam = symmetric(half, m)
+        r = analyze_laminate(lam, [100.0, 0, 0], progressive=False)
+        j = r["delamination_interface"]
+        assert {lam.angles[j - 1], lam.angles[j]} == {below, 90.0}
+        eps[key] = r["delamination_load_factor"] * r["eps0"][0]
+    assert eps["A"] < eps["C"] < eps["B"]
+
+
+def test_delamination_factor_scales_without_residual_stress():
+    lam = symmetric([45, -45, 0, 90], T300)
+    a = analyze_laminate(lam, [100.0, 20.0, 0], thermal=False, progressive=False)
+    b = analyze_laminate(lam, [300.0, 60.0, 0], thermal=False, progressive=False)
+    assert np.isclose(a["delamination_load"], b["delamination_load"])
+
+
+# --------------------------------------------------------- post-buckling
+def test_postbuckling_capacity_and_safety_factor_hierarchy():
+    from laminate_surrogate.analysis import postbuckling_factor
+    assert postbuckling_factor(np.inf, 2.0) == 2.0
+    assert postbuckling_factor(3.0, 2.0) == 2.0
+    assert np.isclose(postbuckling_factor(0.5, 2.0), 1.0)
+    lam = symmetric([45, -45, 0, 90], T300)
+    r = analyze_laminate(lam, [-300.0, 0, 0], progressive=False)
+    assert r["buckling_load_factor"] < r["safety_factor"]
+    assert r["buckling_load_factor"] <= r["postbuckling_load_factor"] <= r["safety_factor"]
+    assert r["structural_sf"] <= r["collapse_sf"] <= r["safety_factor"] * (1 + 1e-12)
+    assert r["structural_sf"] == min(r["safety_factor"], r["buckling_load_factor"],
+                                     r["delamination_load_factor"])
+
+
+def test_derived_structural_outputs_match_solver():
+    from laminate_surrogate.preprocessing import derive_structural, inverse_load
+    lam = symmetric([45, -45, 0, 90, 30], T300)
+    N = np.array([-250.0, 80.0, 40.0])
+    r = analyze_laminate(lam, N, progressive=False)
+    pred = {"safety_factor": np.array([r["safety_factor"]]),
+            "buckling_inv": inverse_load(np.array([r["buckling_load"]])),
+            "delam_inv": inverse_load(np.array([r["delamination_load"]]))}
+    derive_structural(pred, np.array([np.linalg.norm(N)]))
+    for k in ("structural_sf", "collapse_sf", "postbuckling_load_factor"):
+        assert np.isclose(pred[k][0], r[k])

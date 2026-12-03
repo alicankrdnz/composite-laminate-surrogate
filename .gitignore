@@ -16,3 +16,4 @@ models/adaptive/
 *.pem
 *.key
 .claude/settings.local.json
+results_chain_status.txt

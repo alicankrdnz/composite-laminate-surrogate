@@ -57,6 +57,13 @@ def main(argv=None):
     mask = res.pareto_mask()
     print(f"  {res.n_evaluations} surrogate evaluations in {res.runtime_s:.1f} s, "
           f"{mask.sum()} feasible Pareto designs")
+    if not mask.any():
+        print("  no surrogate-feasible design found: relax the constraints or run more "
+              "generations; optimisation outputs not written")
+        (res_dir / "optimization_summary.json").write_text(json.dumps(
+            {"n_evaluations": res.n_evaluations, "runtime_s": res.runtime_s, "n_pareto": 0},
+            indent=1))
+        return
     pareto = res.to_frame(mask).sort_values("weight").reset_index(drop=True)
     pareto.to_csv(res_dir / "pareto_surrogate.csv", index=False)
 

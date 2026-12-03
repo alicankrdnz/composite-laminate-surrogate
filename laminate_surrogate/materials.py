@@ -25,10 +25,33 @@ micromechanics prediction at the new Vf to the prediction at the nominal Vf.
 * Yt, Yc, S: kept at nominal (matrix-dominated, only weakly Vf dependent)
 * density  : scaled with the rule-of-mixtures density ratio (no jump at the
              nominal Vf)
-* alpha1, alpha2, dT_cure : nominal values (thermal residual stresses)
+* hygrothermal data (alpha, beta, T_sf, Tg_dry, M_max): nominal values
 
 Anchoring the micromechanics to measured nominal values keeps every generated
 material physically consistent while still producing continuous variation.
+
+Hygrothermal environment (replaces the former "effective cure dT")
+------------------------------------------------------------------
+Residual stresses come from the free hygrothermal strain of every ply,
+
+    e_i = alpha_i (T_service - T_sf) + beta_i M / 100,   i = 1, 2,
+
+with T_sf the stress-free temperature (taken as the cure temperature), M the
+equilibrium moisture content [weight %] and beta the coefficients of moisture
+expansion (strain per unit moisture mass fraction). Cooling from cure
+produces tensile transverse residual stress; absorbed moisture swells the
+matrix and relieves it. Matrix-dominated properties (E2, G12, Yt, Yc, S) are
+degraded with Chamis' hygrothermal law (NASA TM-83320, 1983)
+
+    Tg_wet = (0.005 M^2 - 0.10 M + 1) Tg_dry          [deg F]
+    P / P0 = sqrt((Tg_wet - T) / (Tg_dry - T0)),  T0 = 70 F (21 C).
+
+beta2 = 0.6, beta1 = 0 follow Kaw (Mechanics of Composite Materials, Tab. 2.1)
+for carbon and glass/epoxy; swelling per unit moisture is only weakly material
+dependent (Sandia, Kevlar 49 / S2-glass / AS-3501 study, OSTI 6802126), so the
+same values are used for Kevlar/epoxy, which however absorbs more moisture
+(larger M_max). T_sf, Tg_dry and M_max are representative values for the resin
+systems and are documented in docs/methodology.md.
 
 Nominal design values vs. hidden manufactured specimen
 ------------------------------------------------------
@@ -70,7 +93,24 @@ class Lamina:
     Vf: float  # fibre volume fraction [-]
     alpha1: float = 0.0  # longitudinal thermal expansion [1/K]
     alpha2: float = 0.0  # transverse thermal expansion [1/K]
-    dT_cure: float = 0.0  # stress-free temperature -> service temperature [K] (< 0)
+    T_sf: float = 177.0  # stress-free (cure) temperature [deg C]
+    Tg_dry: float = 200.0  # dry glass-transition temperature of the matrix [deg C]
+    M_max: float = 1.5  # saturation moisture content [weight %]
+    beta1: float = 0.0  # longitudinal moisture expansion [strain per mass fraction]
+    beta2: float = 0.6  # transverse moisture expansion [strain per mass fraction]
+    # free hygrothermal strains of the conditioned ply (set by at_environment)
+    eps1_free: float = 0.0
+    eps2_free: float = 0.0
+
+    @property
+    def Zt(self) -> float:
+        """Interlaminar tensile strength (transverse isotropy: Zt = Yt)."""
+        return self.Yt
+
+    @property
+    def S13(self) -> float:
+        """Interlaminar shear strength (transverse isotropy: S13 = S12)."""
+        return self.S
 
     # ------------------------------------------------------------------ derived
     @property
@@ -149,24 +189,26 @@ def micromechanics(c: Constituents, Vf: float) -> Dict[str, float]:
 
 
 # ---------------------------------------------------------------------------
-# Database (alpha in 1/K; dT_cure = service - stress-free temperature)
+# Database (alpha in 1/K, temperatures in deg C, moisture in weight %)
+# name, E1, E2, G12, nu12, Xt, Xc, Yt, Yc, S, rho, t_ply, Vf, alpha1, alpha2,
+# T_sf (cure), Tg_dry, M_max, beta1, beta2
 # ---------------------------------------------------------------------------
 MATERIALS: Dict[str, Lamina] = {
     "T300/5208": Lamina("T300/5208", 181000, 10300, 7170, 0.28,
                         1500, 1500, 40, 246, 68, 1600, 0.125, 0.70,
-                        0.02e-6, 22.5e-6, -120.0),
+                        0.02e-6, 22.5e-6, 177.0, 210.0, 1.5, 0.0, 0.6),
     "AS4/3501-6": Lamina("AS4/3501-6", 142000, 10300, 7200, 0.27,
                          2280, 1440, 57, 228, 71, 1580, 0.130, 0.63,
-                         -0.9e-6, 27.0e-6, -120.0),
+                         -0.9e-6, 27.0e-6, 177.0, 200.0, 1.6, 0.0, 0.6),
     "IM7/8552": Lamina("IM7/8552", 171400, 9080, 5290, 0.32,
                        2326, 1200, 62.3, 200, 92.3, 1570, 0.131, 0.59,
-                       -0.1e-6, 31.0e-6, -120.0),
+                       -0.1e-6, 31.0e-6, 180.0, 200.0, 1.1, 0.0, 0.6),
     "E-glass/epoxy": Lamina("E-glass/epoxy", 38600, 8270, 4140, 0.26,
                             1062, 610, 31, 118, 72, 1800, 0.150, 0.45,
-                            8.6e-6, 22.1e-6, -80.0),
+                            8.6e-6, 22.1e-6, 120.0, 130.0, 1.2, 0.0, 0.6),
     "Kevlar49/epoxy": Lamina("Kevlar49/epoxy", 80000, 5500, 2200, 0.34,
                              1400, 335, 30, 158, 49, 1380, 0.130, 0.60,
-                             -4.0e-6, 57.6e-6, -70.0),  # effective dT (viscoelastic relaxation)
+                             -4.0e-6, 57.6e-6, 120.0, 130.0, 3.5, 0.0, 0.6),
 }
 
 CONSTITUENTS: Dict[str, Constituents] = {
@@ -185,6 +227,77 @@ def get_material(name: str) -> Lamina:
         return MATERIALS[name]
     except KeyError as exc:
         raise KeyError(f"Unknown material '{name}'. Available: {MATERIAL_NAMES}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Hygrothermal environment
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Environment:
+    """Service condition: temperature [deg C] and equilibrium moisture content
+    [weight %] (clipped to the material's saturation value)."""
+
+    T_service: float = 21.0
+    moisture: float = 0.0
+
+
+ROOM_DRY = Environment()
+T_REF_C = 21.0  # Chamis reference temperature (70 F)
+ENV_T_RANGE = (-55.0, 70.0)  # service temperatures sampled in the dataset [deg C]
+
+
+def _c_to_f(t: float) -> float:
+    return t * 9.0 / 5.0 + 32.0
+
+
+def chamis_retention(m: Lamina, env: Environment) -> float:
+    """Matrix property retention factor of Chamis' hygrothermal law (<= ~1.25)."""
+    M = float(np.clip(env.moisture, 0.0, m.M_max))
+    tg_d = _c_to_f(m.Tg_dry)
+    tg_w = (0.005 * M * M - 0.10 * M + 1.0) * tg_d
+    num = max(tg_w - _c_to_f(env.T_service), 0.0)
+    return float(np.clip(np.sqrt(num / (tg_d - _c_to_f(T_REF_C))), 0.2, 1.25))
+
+
+def free_strains(m: Lamina, env: Environment) -> Tuple[float, float]:
+    """Free hygrothermal ply strains (e1, e2) relative to the stress-free state."""
+    M = float(np.clip(env.moisture, 0.0, m.M_max)) / 100.0
+    dT = env.T_service - m.T_sf
+    return m.alpha1 * dT + m.beta1 * M, m.alpha2 * dT + m.beta2 * M
+
+
+def at_environment(m: Lamina, env: Optional[Environment] = None) -> Lamina:
+    """The lamina conditioned to ``env``: matrix-dominated properties degraded
+    (Chamis) and the free hygrothermal strains stored in ``eps1_free/eps2_free``."""
+    env = ROOM_DRY if env is None else env
+    f = chamis_retention(m, env)
+    e1, e2 = free_strains(m, env)
+    out = replace(m, E2=m.E2 * f, G12=m.G12 * f, Yt=m.Yt * f, Yc=m.Yc * f, S=m.S * f,
+                  eps1_free=e1, eps2_free=e2)
+    out.validate()
+    return out
+
+
+INPUT_KEYS = ("Vf", "E1", "E2", "G12", "nu12", "Xt", "Xc", "Yt", "Yc", "S", "rho", "t_ply",
+              "alpha1", "alpha2", "T_sf", "eps1_free", "eps2_free")
+
+
+def design_inputs(m: Lamina, env: Optional[Environment] = None) -> Dict[str, float]:
+    """Nominal design input columns of a (dry, reference) lamina at service
+    environment ``env``: conditioned properties, environment, free strains."""
+    env = ROOM_DRY if env is None else env
+    c = at_environment(m, env)
+    out = {k: getattr(c, k) for k in INPUT_KEYS}
+    out["T_service"] = float(env.T_service)
+    out["moisture"] = float(np.clip(env.moisture, 0.0, m.M_max))
+    out["hyg_retention"] = chamis_retention(m, env)
+    return out
+
+
+def sample_environment(rng: np.random.Generator, m: Lamina) -> Environment:
+    """Random service condition: T uniform in ENV_T_RANGE, moisture uniform in
+    [0, M_max] (dry ... saturated)."""
+    return Environment(float(rng.uniform(*ENV_T_RANGE)), float(rng.uniform(0.0, m.M_max)))
 
 
 def material_at_vf(name: str, Vf: float, t_ply: Optional[float] = None) -> Lamina:

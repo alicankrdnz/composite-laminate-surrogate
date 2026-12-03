@@ -17,7 +17,7 @@ from .laminate import Laminate
 from .materials import Lamina
 from .models import build_model, count_parameters
 from .preprocessing import (PLY_CHANNELS, PLY_TARGETS, SCALAR_FEATURES, Preprocessor,
-                            derive_buckling)
+                            derive_structural)
 
 
 def set_seed(seed: int) -> None:
@@ -247,7 +247,7 @@ class Surrogate:
         N_mag = np.sqrt(df["Nx"].to_numpy(float) ** 2 + df["Ny"].to_numpy(float) ** 2
                         + df["Nxy"].to_numpy(float) ** 2)
         if "buckling_inv" in res:  # derived, consistent by construction
-            derive_buckling(res, N_mag)
+            derive_structural(res, N_mag)
         res["critical_ply"] = np.argmax(np.where(valid, yp[..., 4], -np.inf), axis=1)
         res["critical_ply_from_R"] = np.argmin(np.where(valid, ply_pred["R"], np.inf), axis=1)
         res["ply_min_R"] = np.min(np.where(valid, ply_pred["R"], np.inf), axis=1)
@@ -255,14 +255,15 @@ class Surrogate:
 
 
 def design_frame(laminates: Sequence[Laminate], N: Sequence[float],
-                 max_plies: int = 24) -> pd.DataFrame:
-    """Input-only DataFrame for a list of laminates under one load case."""
+                 max_plies: int = 24, env=None) -> pd.DataFrame:
+    """Input-only DataFrame for a list of laminates (dry reference material)
+    under one load case at the service environment ``env`` (default 21 C dry)."""
+    from .materials import design_inputs
     rows = []
     N = np.asarray(N, float)
     for lam in laminates:
         m: Lamina = lam.material
-        r = {k: getattr(m, k) for k in ("Vf", "E1", "E2", "G12", "nu12", "Xt", "Xc", "Yt",
-                                         "Yc", "S", "rho", "alpha1", "alpha2", "dT_cure")}
+        r = design_inputs(m, env)
         r["t_ply"] = float(lam.thicknesses[0])
         r["n_plies"] = lam.n_plies
         r["thickness"] = lam.thickness

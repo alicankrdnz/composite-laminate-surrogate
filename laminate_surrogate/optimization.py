@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 
 from .analysis import analyze_laminate
+from .materials import Environment
 from .laminate import Laminate, stacking_signature, symmetric
 from .materials import Lamina
 
@@ -51,6 +52,7 @@ class DesignProblem:
     balanced: bool = False  # require A16 = A26 = 0 (no shear-extension coupling)
     training_stress_range: Tuple[float, float] = (20.0, 800.0)  # |N|/h validity range
     objectives: Sequence[str] = ("weight", "stiffness", "failure_load", "failure_index")
+    env: Optional[Environment] = None  # service environment (default 21 C, dry)
 
     @property
     def n_half_max(self) -> int:
@@ -86,7 +88,7 @@ def surrogate_evaluator(surrogate) -> Callable:
     from .training import design_frame
 
     def evaluate(problem: DesignProblem, lams: List[Laminate]) -> Dict[str, np.ndarray]:
-        df = design_frame(lams, problem.N, surrogate.pre.max_plies)
+        df = design_frame(lams, problem.N, surrogate.pre.max_plies, problem.env)
         p = surrogate.predict(df)
         return {
             "weight": np.array([l.areal_mass for l in lams]),
@@ -104,7 +106,8 @@ def surrogate_evaluator(surrogate) -> Callable:
 
 def clt_evaluator() -> Callable:
     def evaluate(problem: DesignProblem, lams: List[Laminate]) -> Dict[str, np.ndarray]:
-        rs = [analyze_laminate(l, problem.N, progressive=False, all_criteria=False)
+        rs = [analyze_laminate(l, problem.N, progressive=False, all_criteria=False,
+                               env=problem.env)
               for l in lams]
         stiff = {"A11": lambda r: r["A"][0, 0], "A22": lambda r: r["A"][1, 1],
                  "A66": lambda r: r["A"][2, 2], "Ex": lambda r: r["Ex"],
