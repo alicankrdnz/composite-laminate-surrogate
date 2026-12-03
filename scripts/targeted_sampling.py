@@ -18,7 +18,9 @@ labels on exactly that region and fine-tunes every surrogate ensemble:
 
 Usage:
     python scripts/targeted_sampling.py --config configs/thesis.yaml
-then evaluate with the new paths:
+Input: ``--source-dataset`` (default v5, the output of adaptive_sampling.py),
+output: v6; the models in ``paths.models`` must be the ones trained on v5.
+Then evaluate with the new paths (configs/thesis.yaml points to v6):
     python scripts/train_and_evaluate.py --config configs/thesis.yaml --eval-only
 """
 
@@ -131,6 +133,9 @@ def finetune(cfg, arch, ckpt, ds_path, sp_path, epochs, lr, patience):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=str(resolve("configs/thesis.yaml")))
+    ap.add_argument("--source-dataset", default="data/laminate_dataset_v5.csv.gz",
+                    help="dataset after general adaptive sampling (never the output)")
+    ap.add_argument("--source-splits", default="data/splits_v5.json")
     ap.add_argument("--out-dataset", default="data/laminate_dataset_v6.csv.gz")
     ap.add_argument("--out-splits", default="data/splits_v6.json")
     ap.add_argument("--backup-tag", default="v5", help="old models are copied to models/<tag>/")
@@ -149,8 +154,10 @@ def main(argv=None):
     out_dir = resolve("results/adaptive")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    df = pd.read_csv(resolve(cfg["paths"]["dataset"]))
-    with open(resolve(cfg["paths"]["splits"])) as f:
+    if resolve(args.source_dataset) == resolve(args.out_dataset):
+        raise SystemExit("--source-dataset must differ from --out-dataset")
+    df = pd.read_csv(resolve(args.source_dataset))
+    with open(resolve(args.source_splits)) as f:
         split = json.load(f)
     stress = pd.read_csv(resolve(cfg["paths"]["stress_test"]))
     held_out = set(df["group"].iloc[split["test"]]) | set(stress["group"])

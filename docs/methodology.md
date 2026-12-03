@@ -63,10 +63,18 @@ These replace the former *effective* ΔT values (−120 K carbon, −80 K glass,
 −70 K Kevlar), which were tuned so that linear-elastic residual stresses
 would not crack Kevlar cross-plies in cure. With the physical ΔT a ply whose
 matrix fails under the residual stress alone (e.g. a cold, dry Kevlar
-cross-ply) is now treated as **transversely cracked before loading**: it is
-discounted (E2, G12, ν12 × 10⁻³), the residual field is recomputed until no
-further ply cracks, and the cracked plies are checked only for fibre failure
-(about 7 % of the Kevlar rows, 0 % of the others in a 600-design sample). The
+cross-ply) is **transversely cracked before loading**. First-ply failure has
+then already happened at zero mechanical load, so the FPF load, the material
+safety factor and the structural safety factor are 0 and the specimen is
+rejected from the datasets (1.5 % of all rows, 5.9 % of the Kevlar rows,
+≤ 0.9 % for the carbon systems, none for E-glass). The cracked plies are still
+discounted (E2, G12, ν12 × 10⁻³, residual field recomputed until no further
+ply cracks) for the stiffness, LPF and buckling outputs.
+*Why not count only further fibre failures?* An earlier version did, and a
+fully cracked Kevlar laminate at 21 °C dry then had a material SF of 3.9
+while the same laminate with 1 % moisture (intact) had 1.1: colder or drier
+conditions looked several times safer. Defining FPF as the first matrix or
+fibre failure, including cracking in cure, removes this discontinuity. The
 dataset samples `T ∈ U(−55, 70) °C` and `M ∈ U(0, M_max)`.
 
 The residual and mechanical solutions are superposed; residual stresses are
@@ -96,8 +104,7 @@ mode (a pure-shear tie is classified as matrix).
 `R` is the smallest `λ ≥ 0` with `FI(σ_res + λ σ_mech) = 1`, found by a
 logarithmic scan followed by bisection (closed forms are used when there is no
 residual stress; both agree to 1e-12). `R = 0` if the residual stress alone
-violates the criterion ("cure-cracked"; such specimens are excluded from the
-dataset, 1 of 1,600 in a test run).
+violates the criterion ("cure-cracked", see §1: FPF = 0, specimen excluded).
 
 **First-ply failure.** `SF_mat = min_k R_k`, `FPF load = SF_mat · |N|`,
 critical ply `= argmin_k R_k`. Because the residual stress does not scale,
@@ -234,8 +241,22 @@ the worst-predicted 70 % (+ 30 % random) of 6,000 rows are added
 fi_max and the transformed inverse buckling load); the ensemble is fine-tuned
 and the next round searches with it (2 rounds). Test and stress-test designs
 are excluded from the candidates; new designs go 85/15 % to train/validation.
+**Targeted sampling** (`scripts/targeted_sampling.py`). General adaptive
+sampling cannot cover the narrow region one particular optimisation explores.
+For the thesis optimisation problem, the final NSGA-II populations of the
+best surrogate on the problem and on 11 neighbouring problems (load scaled
+0.7–1.3 and perturbed, SF requirement 1.2–2.0), plus 3,000 random layups of
+the problem's design space under design-like loads, are labelled with the
+solver at the problem's environment (21 °C, dry); 3,000 rows (70 %
+worst-predicted, 30 % random) are added and every ensemble is fine-tuned
+(30 epochs, lr 5·10⁻⁴, same preprocessor). Test and stress-test layups are
+excluded. Cost: 4,920 solver labels, a fifth of the 24,160 evaluations of a
+solver-driven NSGA-II run.
+
 Data pipeline: `rebuild_thesis_data.py` (relabel the random design set, v5_base) →
-`adaptive_sampling.py` (augmented set v5) → `train_and_evaluate.py`.
+`adaptive_sampling.py` (augmented set v5) → `train_and_evaluate.py` (trained on
+v5) → `targeted_sampling.py` (v6, fine-tuning) → `train_and_evaluate.py
+--eval-only` (evaluated with v6's unchanged test split).
 
 ## 5. Surrogate models (`laminate_surrogate/models.py`)
 
@@ -331,8 +352,18 @@ displacement and **structural** safety factor (material, buckling and
 free-edge delamination) with a 5 %
 surrogate margin, thickness, ply count, angle set, optional balance
 (`A16 = A26 = 0`, exact), and a validity constraint keeping `|N|/h` inside the
-training range. Every Pareto design is re-analysed with the solver
-(nominal design); the reported feasibility is the solver feasibility.
+training range. Every Pareto design and the whole final population are
+re-analysed with the solver (nominal design); the reported feasibility is the
+solver feasibility.
+
+*Uncertainty penalty (optional, off).* `uncertainty_z > 0` replaces the
+surrogate SF and displacement by `SF·e^(−z s)` and `d·e^(+z s)`, where
+`s = √(s_ens² + s₀²)`, `s_ens` is the standard deviation of the log
+predictions of the ensemble members and `s₀` a floor; `auto` sets `s₀` to the
+median spread and `z` to the 90 % quantile of `(log ŷ − log y)/s` on the
+stress test. It was evaluated before targeted sampling and lowered the solver
+feasibility (README), because the ensemble members agree in the region the
+optimiser selects while being wrong together.
 
 ## 8. Limitations
 

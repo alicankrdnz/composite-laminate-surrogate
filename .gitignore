@@ -19,3 +19,4 @@ models/adaptive/
 results_chain_status.txt
 models/v5/
 results_targeted_status.txt
+results_*status.txt

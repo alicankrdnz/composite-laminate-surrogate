@@ -224,9 +224,10 @@ def _worker(args):
 
 
 def _clean(df: pd.DataFrame, verbose: bool, what: str) -> pd.DataFrame:
-    """Drop rows with non-finite outputs or a laminate that already fails
-    (fibre failure or delamination) under the residual stresses alone (safety
-    factor 0). Infinite delamination loads (no interlaminar stress) are valid."""
+    """Drop rows with non-finite outputs or a laminate that already fails under
+    the residual stresses alone (matrix cracking, fibre failure or delamination
+    in cure / conditioning: first-ply failure at zero load, safety factor 0).
+    Infinite delamination loads (no interlaminar stress) are valid."""
     n0 = len(df)
     num = df.select_dtypes(include=[np.number]).drop(
         columns=[c for c in df.columns

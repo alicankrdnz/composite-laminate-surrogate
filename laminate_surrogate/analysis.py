@@ -12,8 +12,12 @@ Hygrothermal environment
     The ply material is conditioned to the service environment
     (materials.at_environment: Chamis matrix degradation, free hygrothermal
     strains from the cure temperature and absorbed moisture). Plies whose
-    matrix already fails under the residual stresses alone are treated as
-    transversely cracked (ply discount) before any load is applied.
+    matrix already fails under the residual stresses alone are transversely
+    cracked before any load is applied: first-ply failure has then already
+    occurred, so the FPF load and the material safety factor are 0 (such
+    specimens are rejected from the datasets). The cracked plies are
+    discounted for the stiffness, LPF and buckling outputs, which are still
+    reported.
 
 Free-edge delamination
     Closed-form onset estimate after Kim & Soni (J. Compos. Mater. 1984/1988):
@@ -21,12 +25,13 @@ Free-edge delamination
     edge, the resultant of its ply-stress mismatch (ply stress minus laminate
     average). Equilibrium of the edge boundary layer gives interlaminar shear
     forces F_n, F_t and the peeling moment M_z; with an exponential boundary
-    layer of width b0 (one ply thickness) the stresses averaged over b0 are
-        sigma_z = e^-1 M_z / b0^2,  tau = (1 - e^-1) F / b0,
+    layer of decay length lambda = BOUNDARY_LAYER * h (calibrated on O'Brien's
+    laminate A) the stresses averaged over b0 = one ply thickness are
+        sigma_z = M_z e^(-b0/lambda) / lambda^2,  tau = F (1 - e^(-b0/lambda)) / b0,
     and onset follows the quadratic criterion
         (<sigma_z>/Zt)^2 + (tau_nz/S13)^2 + (tau_tz/S13)^2 = 1
-    with residual (constant) + mechanical (scaled) parts. Edges normal to x
-    and to y are checked.
+    with residual (constant) + mechanical (scaled) parts. A free edge parallel
+    to each principal in-plane load is checked (see free_edge_delamination).
 
 Post-buckling capacity
     Effective-width estimate (von Karman / Marguerre): above the buckling load
@@ -428,14 +433,12 @@ def analyze_laminate(lam: Laminate, N: Sequence[float], M: Sequence[float] = (0,
     out["ply_fi"] = out[f"{criterion}_ply_fi"]
 
     if cracked.any():
-        # a laminate pre-cracked by residual stresses may deform beyond the 5 %
-        # strain limit before any further ply fails (see progressive_failure)
-        eps_t = res_t.eps0 if res_t is not None else np.zeros(3)
-        lam_c = _collapse_factor(eps_t, res.eps0, 0.05)
-        if lam_c < out["safety_factor"]:
-            out["safety_factor"] = out["fpf_load_factor"] = lam_c
-            out["fpf_load"] = lam_c * N_mag
-            out["fi_max"] = max(out["fi_max"], 1.0 / max(lam_c, 1e-12))
+        # the residual stresses alone have already cracked a ply: first-ply
+        # failure happened at zero mechanical load. (Counting only the further
+        # fibre failures instead would make a colder / drier, fully cracked
+        # laminate look several times safer than an intact one.)
+        out["safety_factor"] = out["fpf_load_factor"] = out["fpf_load"] = 0.0
+        out["fi_max"] = np.inf
     sf = out["safety_factor"]
     candidates = {"material": sf}
     if delamination:

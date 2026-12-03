@@ -1,7 +1,7 @@
 case,quantity,experiment,exp_low,exp_high,solver,role,solver_interface,exp_interface,surrogate,solver_fpf,fe_hashin,solver_err_pct,surrogate_err_pct
-O'Brien A [45/-45/0/90]s,delamination onset strain,0.0057,0.0055,0.006,0.00583354,calibration,0/90,0/90,0.00750476,,,2.34287,31.6624
-O'Brien C [45/0/-45/90]s,delamination onset strain,0.0065,0.0058,0.0073,0.00619308,validation,-45/90,-45/90,0.00937343,,,-4.72183,44.2067
-O'Brien B [0/45/-45/90]s,delamination onset strain,0.0073,0.0062,0.0081,0.00655003,validation,-45/90,-45/90,0.00830309,,,-10.2735,13.741
-Rail shear T300/976 [0_6/90_6]s,final failure Nxy [N/mm],117.05,,,94.9946,validation,,,123.042,94.9946,117.218,-18.8427,5.11882
+O'Brien A [45/-45/0/90]s,delamination onset strain,0.0057,0.0055,0.006,0.00583354,calibration,0/90,0/90,0.00812557,,,2.34287,42.5538
+O'Brien C [45/0/-45/90]s,delamination onset strain,0.0065,0.0058,0.0073,0.00619308,validation,-45/90,-45/90,0.00974325,,,-4.72183,49.8961
+O'Brien B [0/45/-45/90]s,delamination onset strain,0.0073,0.0062,0.0081,0.00655003,validation,-45/90,-45/90,0.00851326,,,-10.2735,16.62
+Rail shear T300/976 [0_6/90_6]s,final failure Nxy [N/mm],117.05,,,94.9946,validation,,,125.717,94.9946,117.218,-18.8427,7.40452
 Starnes-Rouse C4 (compression),buckling load |Nx| [N/mm],259.4,,,240.32,validation (exp. read from figure),,,,,,-7.35555,
 Starnes-Rouse C4 (compression),collapse load |Nx| [N/mm],568.4,,,653.674,validation,,,,1778,610.375,15.0024,

@@ -1,8 +1,8 @@
 load_type,count
-biaxial,8941
-combined,8940
-uniaxial_x,8884
-shear,8768
-uniaxial_y,8767
-design,3881
-random,3798
+biaxial,8827
+combined,8807
+uniaxial_x,8774
+shear,8662
+uniaxial_y,8643
+design,6780
+random,3678

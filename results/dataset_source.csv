@@ -1,6 +1,8 @@
 source,count
-random_v1,39979
-adaptive_opt_r2,3860
-adaptive_opt_r1,3819
-adaptive_coupled_r1,2181
-adaptive_coupled_r2,2140
+random_v1,39418
+adaptive_opt_r2,3739
+adaptive_opt_r1,3721
+adaptive_coupled_r1,2165
+adaptive_coupled_r2,2130
+targeted_random,1574
+targeted_opt,1424

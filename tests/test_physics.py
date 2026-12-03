@@ -216,15 +216,22 @@ def test_environment_reference_and_moisture_relief():
             < np.abs(s_dry["ply_stress_residual"][:, 1]).max())
 
 
-def test_residual_cracking_discounts_plies_but_keeps_fibre_check():
+def test_residual_cracking_means_first_ply_failure_at_zero_load():
     from laminate_surrogate.analysis import condition, residual_cracking
     kev = get_material("Kevlar49/epoxy")
     lam = condition(symmetric([0, 90, 0, 90], kev), Environment(-55.0, 0.0))
     state = residual_cracking(lam)
     assert state.sum() > 0
-    r = analyze_laminate(symmetric([0, 90, 0, 90], kev), [100.0, 0, 0],
-                         env=Environment(-55.0, 0.0), progressive=False)
-    assert r["n_cracked_plies"] == int(state.sum()) and np.isfinite(r["safety_factor"])
+    cold = analyze_laminate(symmetric([0, 90, 0, 90], kev), [100.0, 0, 0],
+                            env=Environment(-55.0, 0.0))
+    assert cold["n_cracked_plies"] == int(state.sum())
+    assert cold["safety_factor"] == 0 and cold["structural_sf"] == 0
+    assert cold["lpf_load"] > 0  # the cracked laminate still carries load
+    # more severe conditions never give a larger material safety factor
+    for T in (21.0, 0.0, -30.0):
+        warm = analyze_laminate(symmetric([0, 90, 0, 90], kev), [100.0, 0, 0],
+                                env=Environment(T, 0.0), progressive=False)
+        assert warm["safety_factor"] >= cold["safety_factor"]
 
 
 # ---------------------------------------------------- free-edge delamination

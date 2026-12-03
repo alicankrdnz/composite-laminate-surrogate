@@ -23,12 +23,12 @@ from laminate_surrogate.analysis import analyze_laminate, failure_index_sweep  #
 from laminate_surrogate.config import load_config, resolve  # noqa: E402
 from laminate_surrogate.failure import CRITERIA, failure_envelope  # noqa: E402
 from laminate_surrogate.laminate import Laminate, symmetric  # noqa: E402
-from laminate_surrogate.materials import get_material, material_at_vf  # noqa: E402
+from laminate_surrogate.materials import Environment, get_material, material_at_vf  # noqa: E402
 from laminate_surrogate.preprocessing import BUCKLING_CAP  # noqa: E402
 from laminate_surrogate.training import Surrogate, design_frame  # noqa: E402
 
 EXAMPLES = [
-    # name, material, half stack, load [Nx, Ny, Nxy] N/mm
+    # name, material, half stack, load [Nx, Ny, Nxy] N/mm[, service environment]
     ("Quasi-isotropic skin, uniaxial tension", "IM7/8552", [0, 45, -45, 90, 0, 45, -45, 90],
      [900.0, 0.0, 0.0]),
     ("Cross-ply, biaxial load", "T300/5208", [0, 90, 0, 90, 0, 90], [400.0, 250.0, 0.0]),
@@ -38,7 +38,10 @@ EXAMPLES = [
      [500.0, -150.0, 200.0]),
     ("E-glass fairing, compression + shear", "E-glass/epoxy", [0, 60, -60, 90, 60, -60],
      [-200.0, 0.0, 120.0]),
-    ("Kevlar impact layer, tension", "Kevlar49/epoxy", [0, 90, 45, -45, 0], [250.0, 100.0, 0.0]),
+    # Kevlar/epoxy cracks under the cure stresses alone when bone-dry at room
+    # temperature (FPF = 0); in service it is moisture-conditioned (1 % ~ 50 % RH)
+    ("Kevlar impact layer, tension (21 °C, 1 % moisture)", "Kevlar49/epoxy",
+     [0, 90, 45, -45, 0], [250.0, 100.0, 0.0], Environment(21.0, 1.0)),
 ]
 
 
@@ -60,10 +63,11 @@ def main(argv=None):
 
     # ------------------------------------------------------------ examples
     rows = []
-    for i, (name, mat, half, N) in enumerate(EXAMPLES):
+    for i, (name, mat, half, N, *rest) in enumerate(EXAMPLES):
+        env = rest[0] if rest else None
         lam = symmetric(half, get_material(mat))
-        ref = analyze_laminate(lam, N, criterion=cfg["dataset"]["criterion"])
-        p = sur.predict(design_frame([lam], N, max_plies))
+        ref = analyze_laminate(lam, N, criterion=cfg["dataset"]["criterion"], env=env)
+        p = sur.predict(design_frame([lam], N, max_plies, env))
         r = {"case": name, "material": mat, "stacking": lam.stacking_string(),
              "Nx,Ny,Nxy [N/mm]": str(N)}
         for k, label in (("fi_max", "max FI"), ("safety_factor", "SF"),
@@ -95,11 +99,11 @@ def main(argv=None):
         viz.plot_ply_stresses(lam, ref["ply_stress_local"], sp,
                               path=fig_dir / f"{stem}_ply_stresses.png", title=name)
         scales = np.linspace(0.05, 1.6 * ref["safety_factor"], 60)
-        fi = failure_index_sweep(lam, N, scales, cfg["dataset"]["criterion"])
+        fi = failure_index_sweep(lam, N, scales, cfg["dataset"]["criterion"], env=env)
         # surrogate max-FI along the same load path (inside the training stress range only)
         s_avg = np.linalg.norm(N) * scales / lam.thickness
         ok = (s_avg >= cfg["dataset"]["stress_range"][0]) & (s_avg <= cfg["dataset"]["stress_range"][1])
-        sp_fi = sur.predict(design_frame([lam] * int(ok.sum()), [0, 0, 0], max_plies).assign(
+        sp_fi = sur.predict(design_frame([lam] * int(ok.sum()), [0, 0, 0], max_plies, env).assign(
             Nx=N[0] * scales[ok], Ny=N[1] * scales[ok], Nxy=N[2] * scales[ok],
             N_mag=np.linalg.norm(N) * scales[ok]))["fi_max"] if ok.any() else None
         viz.plot_fi_vs_load(scales, fi, lam, cfg["dataset"]["criterion"],
