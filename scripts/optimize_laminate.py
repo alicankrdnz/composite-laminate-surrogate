@@ -21,8 +21,8 @@ from laminate_surrogate import visualization as viz  # noqa: E402
 from laminate_surrogate.config import load_config, resolve  # noqa: E402
 from laminate_surrogate.materials import get_material  # noqa: E402
 from laminate_surrogate.optimization import (NSGA2, DesignProblem, NSGA2Config,  # noqa: E402
-                                             clt_evaluator, surrogate_evaluator,
-                                             verify_designs)
+                                             calibrate_uncertainty_z, clt_evaluator,
+                                             surrogate_evaluator, verify_designs)
 from laminate_surrogate.training import Surrogate  # noqa: E402
 
 
@@ -52,6 +52,25 @@ def main(argv=None):
         training_stress_range=tuple(cfg["dataset"]["stress_range"]))
     ncfg = NSGA2Config(pop_size=oc["pop_size"], generations=oc["generations"], seed=cfg["seed"])
 
+    # ------------------------------------------- uncertainty penalty (ensemble spread)
+    unc = {}
+    z = oc.get("uncertainty_z", 0.0)
+    cal_file = cfg["paths"].get("stress_test")
+    if z == "auto" and (not cal_file or not resolve(cal_file).exists() or len(sur.models) < 2):
+        print("uncertainty penalty: no stress test / single network, z = 0")
+        z = 0.0
+    if z == "auto":
+        cal_path = resolve(cal_file)
+        cal = pd.read_csv(cal_path)
+        unc = calibrate_uncertainty_z(sur, cal, coverage=oc.get("uncertainty_coverage", 0.9))
+        unc["calibration_set"] = str(cal_path.name)
+        z = unc["z"]
+        problem.uncertainty_floor = unc["floor"]
+        print(f"uncertainty penalty: z = {z:.3f}, floor s0 = {unc['floor']:.3f} for {100 * unc['coverage']:.0f} % coverage on "
+              f"{unc['calibration_set']} (over-prediction {100 * unc['overprediction_rate_no_penalty']:.1f} %"
+              f" -> {100 * unc['overprediction_rate_with_penalty']:.1f} %)")
+    problem.uncertainty_z = float(z)
+
     print(f"NSGA-II with the '{oc['surrogate']}' surrogate | {oc['material']} | N = {oc['load']}")
     res = NSGA2(problem, surrogate_evaluator(sur), ncfg).run()
     mask = res.pareto_mask()
@@ -71,13 +90,42 @@ def main(argv=None):
     ver.to_csv(res_dir / "pareto_verified_clt.csv", index=False)
     n_ok = int(ver["feasible_clt"].sum())
     print(f"  CLT verification: {n_ok}/{len(ver)} Pareto designs satisfy all constraints")
+    # the whole final population is cheap to verify (~1 s) and holds more
+    # solver-feasible designs than the surrogate's own Pareto front
+    pop = verify_designs(problem, res, np.ones(len(res.F), bool)).drop_duplicates("stacking")
+    pop.to_csv(res_dir / "population_verified_clt.csv", index=False)
+    pop_ok = pop[pop["feasible_clt"]]
+    print(f"  CLT verification of the final population: {len(pop_ok)}/{len(pop)} designs feasible")
     err_cols = [c for c in ver.columns if c.endswith("_rel_err")]
     err = ver[err_cols].abs().describe().loc[["mean", "50%", "max"]] * 100
     print("  |surrogate - CLT| / CLT [%] over Pareto designs:")
     print(err.round(2).to_string())
     summary = {"n_evaluations": res.n_evaluations, "runtime_s": res.runtime_s,
                "n_pareto": int(mask.sum()), "n_feasible_after_clt": n_ok,
-               "mean_abs_rel_err_pct": err.loc["mean"].to_dict()}
+               "mean_abs_rel_err_pct": err.loc["mean"].to_dict(),
+               "uncertainty_z": problem.uncertainty_z,
+               "uncertainty_floor": problem.uncertainty_floor, "uncertainty_calibration": unc}
+
+    # ------------------- same run without the penalty, for comparison
+    if problem.uncertainty_z > 0:
+        problem.uncertainty_z = 0.0
+        res0 = NSGA2(problem, surrogate_evaluator(sur), ncfg).run()
+        m0 = res0.pareto_mask()
+        ver0 = verify_designs(problem, res0, m0)
+        f0 = ver0[ver0["feasible_clt"]] if len(ver0) else ver0
+        summary["without_penalty"] = {
+            "n_pareto": int(m0.sum()), "n_feasible_after_clt": int(len(f0)),
+            "lightest_feasible_kg_m2": float(f0["weight_kg_m2"].min()) if len(f0) else None,
+            "mean_sf_overprediction_pct": float(100 * ver0["safety_factor_rel_err"].mean())
+            if len(ver0) else None}
+        problem.uncertainty_z = float(z)
+        print(f"  without the penalty: {len(f0)}/{int(m0.sum())} Pareto designs CLT-feasible")
+    summary["final_population"] = {
+        "n_unique": int(len(pop)), "n_feasible_after_clt": int(len(pop_ok)),
+        "lightest_feasible_kg_m2": float(pop_ok["weight_kg_m2"].min()) if len(pop_ok) else None}
+    summary["mean_sf_overprediction_pct"] = float(100 * ver["safety_factor_rel_err"].mean())
+    feas_ = ver[ver["feasible_clt"]]
+    summary["lightest_feasible_kg_m2"] = float(feas_["weight_kg_m2"].min()) if len(feas_) else None
 
     # ---------------------------------------------- figures (surrogate vs CLT)
     viz.plot_pareto(pareto, "weight", "stiffness", c="failure_load",

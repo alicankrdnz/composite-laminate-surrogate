@@ -53,6 +53,12 @@ class DesignProblem:
     training_stress_range: Tuple[float, float] = (20.0, 800.0)  # |N|/h validity range
     objectives: Sequence[str] = ("weight", "stiffness", "failure_load", "failure_index")
     env: Optional[Environment] = None  # service environment (default 21 C, dry)
+    # uncertainty penalty: surrogate constraints use the conservative bounds
+    # SF·exp(-z·s_SF) and d·exp(+z·s_d), with s = sqrt(s_ens² + s0²): s_ens is the
+    # ensemble spread of log(prediction), the floor s0 stops the optimiser from
+    # escaping into regions where all members agree but are wrong together
+    uncertainty_z: float = 0.0
+    uncertainty_floor: float = 0.0
 
     @property
     def n_half_max(self) -> int:
@@ -90,16 +96,25 @@ def surrogate_evaluator(surrogate) -> Callable:
     def evaluate(problem: DesignProblem, lams: List[Laminate]) -> Dict[str, np.ndarray]:
         df = design_frame(lams, problem.N, surrogate.pre.max_plies, problem.env)
         p = surrogate.predict(df)
-        return {
+        ev = {
             "weight": np.array([l.areal_mass for l in lams]),
             "thickness": np.array([l.thickness for l in lams]),
             "coupling": np.array([shear_coupling(l) for l in lams]),
             "stiffness": p[problem.stiffness_metric],
             "failure_load": p["fpf_load"],
             "failure_index": p["fi_max"],
-            "safety_factor": p["structural_sf"],  # min(material FPF, buckling)
+            "safety_factor": p["structural_sf"],  # min(material, buckling, delamination)
             "displacement": p["max_displacement"],
         }
+        if problem.uncertainty_z > 0:
+            s = surrogate.log_spread(df, ("structural_sf", "max_displacement"))
+            s = {k: np.sqrt(v ** 2 + problem.uncertainty_floor ** 2) for k, v in s.items()}
+            ev["sf_spread"] = s["structural_sf"]
+            ev["safety_factor_lcb"] = ev["safety_factor"] * np.exp(
+                -problem.uncertainty_z * s["structural_sf"])
+            ev["displacement_ucb"] = ev["displacement"] * np.exp(
+                problem.uncertainty_z * s["max_displacement"])
+        return ev
     evaluate.is_surrogate = True
     return evaluate
 
@@ -134,8 +149,10 @@ def objectives_and_violation(problem: DesignProblem, ev: Dict[str, np.ndarray],
     margin = problem.surrogate_margin if surrogate else 0.0
     sf_req = problem.min_safety_factor * (1 + margin)
     d_allow = problem.max_displacement * (1 - margin)
-    cv = (np.maximum(0, sf_req - ev["safety_factor"]) / sf_req
-          + np.maximum(0, ev["displacement"] - d_allow) / d_allow
+    sf = ev.get("safety_factor_lcb", ev["safety_factor"]) if surrogate else ev["safety_factor"]
+    disp = ev.get("displacement_ucb", ev["displacement"]) if surrogate else ev["displacement"]
+    cv = (np.maximum(0, sf_req - sf) / sf_req
+          + np.maximum(0, disp - d_allow) / d_allow
           + np.maximum(0, ev["thickness"] - problem.max_thickness) / problem.max_thickness)
     if problem.balanced:
         cv = cv + np.maximum(0.0, ev["coupling"] - 1e-9)  # geometric, exact (no surrogate)
@@ -340,6 +357,35 @@ class NSGA2:
 # ---------------------------------------------------------------------------
 # Verification of surrogate-optimised designs with the CLT solver
 # ---------------------------------------------------------------------------
+def calibrate_uncertainty_z(surrogate, df: pd.DataFrame, coverage: float = 0.9,
+                            key: str = "structural_sf",
+                            floor: Optional[float] = None) -> Dict[str, float]:
+    """Choose the uncertainty-penalty multiplier z on labelled data ``df``.
+
+    z is the ``coverage`` quantile of the standardised over-prediction
+    (log ŷ - log y) / s, s = sqrt(s_ens² + floor²) (floor default: median
+    ensemble spread on ``df``), so that the conservative bound ŷ·exp(-z·s) is at or
+    below the solver value for that fraction of the designs. ``df`` should not
+    have been used for training (the held-out stress test of optimiser-found
+    layups is the natural choice).
+    """
+    pred = surrogate.predict(df)[key]
+    s_ens = surrogate.log_spread(df, (key,))[key]
+    floor = float(np.median(s_ens[np.isfinite(s_ens)])) if floor is None else float(floor)
+    s = np.sqrt(s_ens ** 2 + floor ** 2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        e = np.log(pred) - np.log(df[key].to_numpy(float))
+        t = e / s
+    ok = np.isfinite(t) & (s > 0)
+    z = float(max(0.0, np.quantile(t[ok], coverage)))
+    return {"z": z, "floor": floor, "coverage": coverage, "n": int(ok.sum()),
+            "overprediction_rate_no_penalty": float(np.mean(e[ok] > 0)),
+            "overprediction_rate_with_penalty": float(np.mean(e[ok] - z * s[ok] > 0)),
+            "median_ensemble_spread": float(np.median(s_ens[ok])),
+            "spearman_abs_err_vs_spread": float(pd.Series(np.abs(e[ok])).corr(
+                pd.Series(s_ens[ok]), method="spearman"))}
+
+
 def verify_designs(problem: DesignProblem, result: OptimizationResult,
                    mask: Optional[np.ndarray] = None) -> pd.DataFrame:
     mask = result.pareto_mask() if mask is None else mask
@@ -359,6 +405,9 @@ def verify_designs(problem: DesignProblem, result: OptimizationResult,
             r[f"{k}_surrogate"] = result.evals[k][i]
             r[f"{k}_clt"] = clt_ev[k][j]
             r[f"{k}_rel_err"] = (result.evals[k][i] - clt_ev[k][j]) / max(abs(clt_ev[k][j]), 1e-12)
+        if "safety_factor_lcb" in result.evals:
+            r["safety_factor_lcb_surrogate"] = result.evals["safety_factor_lcb"][i]
+            r["sf_spread_surrogate"] = result.evals["sf_spread"][i]
         r["feasible_clt"] = bool(cv_clt[j] <= 0)
         rows.append(r)
     return pd.DataFrame(rows).sort_values("weight_kg_m2").reset_index(drop=True)

@@ -173,3 +173,32 @@ def test_coupled_sampler_and_design_labelling():
     assert np.isclose(a["safety_factor"].iloc[0], b["safety_factor"].iloc[0])
     assert not np.isclose(a["safety_factor"].iloc[0], ref["safety_factor"], rtol=1e-6)
     assert a["E1"].iloc[0] == m.E1  # inputs stay nominal
+
+
+def test_uncertainty_penalty_is_conservative_and_calibrated():
+    from laminate_surrogate.optimization import (calibrate_uncertainty_z,
+                                                 objectives_and_violation, surrogate_evaluator)
+    from laminate_surrogate.training import Surrogate
+    df = _small()
+    pre = Preprocessor(max_plies=24).fit(df)
+    torch.manual_seed(0)
+    members = [ARCHITECTURES["mlp"](**model_dims(pre)) for _ in range(3)]
+    sur = Surrogate(members, pre, "mlp")
+    s = sur.log_spread(df, ("structural_sf",))["structural_sf"]
+    assert s.shape == (len(df),) and np.all(s >= 0) and np.any(s > 0)
+    assert np.all(Surrogate(members[:1], pre, "mlp").log_spread(df, ("structural_sf",))
+                  ["structural_sf"] == 0)
+    cal = calibrate_uncertainty_z(sur, df, coverage=0.8)
+    assert cal["z"] >= 0
+    assert cal["overprediction_rate_with_penalty"] <= max(0.2 + 1e-9,
+                                                          cal["overprediction_rate_no_penalty"])
+    prob = DesignProblem(material=get_material("IM7/8552"), N=[400, 100, 50], max_plies=12)
+    lams = [symmetric(h, prob.material) for h in ([0, 45, -45, 90], [0, 0, 90], [45, -45])]
+    ev0 = surrogate_evaluator(sur)(prob, lams)
+    prob.uncertainty_z = 2.0
+    ev = surrogate_evaluator(sur)(prob, lams)
+    assert np.all(ev["safety_factor_lcb"] <= ev["safety_factor"] + 1e-12)
+    assert np.all(ev["displacement_ucb"] >= ev["displacement"] - 1e-12)
+    _, cv0 = objectives_and_violation(prob, ev0, surrogate=True)
+    _, cv = objectives_and_violation(prob, ev, surrogate=True)
+    assert np.all(cv >= cv0 - 1e-12)

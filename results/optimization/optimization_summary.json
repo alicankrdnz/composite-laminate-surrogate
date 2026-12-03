@@ -1,6 +1,6 @@
 {
  "n_evaluations": 24160,
- "runtime_s": 16.76210920000085,
+ "runtime_s": 16.316211999997904,
  "n_pareto": 31,
  "n_feasible_after_clt": 3,
  "mean_abs_rel_err_pct": {
@@ -10,9 +10,19 @@
   "safety_factor_rel_err": 23.648117663808577,
   "displacement_rel_err": 11.749207721231993
  },
- "clt_driven_runtime_s": 116.65957679999701,
+ "uncertainty_z": 0.0,
+ "uncertainty_floor": 0.0,
+ "uncertainty_calibration": {},
+ "final_population": {
+  "n_unique": 160,
+  "n_feasible_after_clt": 17,
+  "lightest_feasible_kg_m2": 4.9360800000000005
+ },
+ "mean_sf_overprediction_pct": 23.648117663808577,
+ "lightest_feasible_kg_m2": 4.9360800000000005,
+ "clt_driven_runtime_s": 115.54921040000045,
  "clt_driven_n_pareto": 37,
- "optimizer_speedup": 6.95971941287622,
+ "optimizer_speedup": 7.08186498189747,
  "lightest_feasible_surrogate_run_kg_m2": 4.9360800000000005,
  "lightest_feasible_clt_run_kg_m2": 4.524740000000002
 }

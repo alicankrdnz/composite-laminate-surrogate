@@ -222,6 +222,24 @@ class Surrogate:
             models.append(m)
         return cls(models, pre, ck["arch"])
 
+    def predict_members(self, df: pd.DataFrame, batch_size: int = 8192) -> List[Dict[str, np.ndarray]]:
+        """Predictions of every ensemble member separately (for the ensemble spread)."""
+        return [Surrogate([m], self.pre, self.arch).predict(df, batch_size) for m in self.models]
+
+    def log_spread(self, df: pd.DataFrame, keys: Sequence[str],
+                   batch_size: int = 8192) -> Dict[str, np.ndarray]:
+        """Sample standard deviation of log(prediction) over the ensemble members
+        (epistemic-uncertainty proxy, 0 for a single network)."""
+        if len(self.models) < 2:
+            return {k: np.zeros(len(df)) for k in keys}
+        mem = self.predict_members(df, batch_size)
+        out = {}
+        for k in keys:
+            L = np.log(np.clip(np.stack([p[k] for p in mem]), 1e-300, None))
+            s = L.std(0, ddof=1)
+            out[k] = np.where(np.isfinite(s), s, 0.0)
+        return out
+
     @torch.no_grad()
     def predict(self, df: pd.DataFrame, batch_size: int = 8192) -> Dict[str, np.ndarray]:
         """Predict all targets for rows of ``df`` (only input columns are used)."""

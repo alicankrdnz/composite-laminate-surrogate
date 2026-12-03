@@ -1,0 +1,5 @@
+setting,uncertainty_z,spread_floor,surrogate_margin,surrogate_pareto_designs,pareto_clt_feasible,final_population_clt_feasible,lightest_clt_feasible_kg_m2
+no penalty (thesis default),0.0,0.0,0.05,31,3,17,4.936
+ensemble spread z=1.47 (90 % coverage),1.472,0.0,0.05,10,1,,4.936
+spread with floor z=0.90 (90 % coverage),0.899,0.128,0.05,0,0,7,4.936
+"spread with floor z=0.90, no fixed margin",0.899,0.128,0.0,8,0,5,4.936

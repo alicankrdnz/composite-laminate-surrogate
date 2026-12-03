@@ -104,6 +104,9 @@ optimization:
   min_safety_factor: 1.5
   stiffness_metric: A11
   surrogate_margin: 0.05
+  uncertainty_z: 0.0         # ensemble-spread penalty: number, or auto (calibrated on the stress test);
+                             # off: it lowered CLT feasibility in the thesis case (see README)
+  uncertainty_coverage: 0.9
   balanced: false
   pop_size: 40
   generations: 10

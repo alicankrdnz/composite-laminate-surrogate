@@ -202,9 +202,34 @@ delamination, 5 % surrogate margin):
   (45.6 % in the previous version without delamination).
 * The lightest solver-verified design from the surrogate run is 4.94 kg/m²; the
   solver-driven run finds 4.52 kg/m².
-* **The optimiser exploits surrogate errors.** The search drifts towards designs where the
-  model is optimistic, now mostly through the weak delamination prediction. Surrogate-driven
-  designs must always be re-verified, and refined, with the solver.
+* Verifying the **whole final population** (160 designs, ~1 s of solver time) instead of
+  only the surrogate's Pareto front yields **17** solver-feasible designs instead of 3.
+* **The optimiser exploits surrogate errors.** In this load case the CLT-optimal designs
+  (0°/45°-rich, unbalanced) are predicted ~24 % too weak, and the surrogate's own picks ~24 %
+  too strong. The search drifts towards designs where the model is optimistic, so
+  surrogate-driven designs must always be re-verified, and refined, with the solver.
+
+**Uncertainty penalty (tested, off by default).** `optimization.uncertainty_z` replaces the
+surrogate constraints by the conservative bounds SF·e^(−z·s) and d·e^(+z·s), where s is the
+spread of log(prediction) over the 3 ensemble members (optionally with a floor s₀).
+`uncertainty_z: auto` calibrates z on the held-out stress test, cutting the share of
+over-predicted safety factors there from 39 % to 10 % (z = 1.47). In the optimisation it
+did **not** help ([`uncertainty_penalty_study.csv`](results/optimization/uncertainty_penalty_study.csv)):
+
+| setting | surrogate Pareto designs | solver-feasible (Pareto) | solver-feasible (final population) |
+|---|---|---|---|
+| no penalty (default) | 31 | **3** | **17** |
+| spread penalty, z = 1.47 | 10 | 1 | – |
+| spread with floor s₀ = 0.128, z = 0.90 | 0 | 0 | 7 |
+| same, without the fixed 5 % margin | 8 | 0 | 5 |
+
+The ensemble spread correlates only weakly with the error (Spearman 0.18). The optimiser
+moves into regions where all members agree but are wrong together (spread 0.5–6 % on the
+Pareto set vs. 13 % median on the stress test). With a floor it cannot escape that way, but
+the bias in the selected region (~20 %) exceeds any margin calibrated on general data
+(selection effect), so the penalty only removes designs. Better options are a targeted
+adaptive-sampling round on the optimisation problem itself, or a solver-in-the-loop final
+selection like the population check above.
 
 | Weight vs. stiffness | Surrogate-driven vs. solver-driven Pareto sets |
 |---|---|
@@ -262,7 +287,7 @@ data/               laminate_dataset_v5.csv.gz, splits_v5.json, stress_test_v5.c
 models/             trained ensembles (*.pt) + training histories
 results/            metrics tables, figures/, optimization/, adaptive/, experimental_validation.csv
 docs/methodology.md equations, sampling, tolerances, models, metrics, validation, limitations
-tests/              62 unit tests (closed-form CLT / buckling / Hashin checks, hygrothermal,
+tests/              63 unit tests (closed-form CLT / buckling / Hashin checks, hygrothermal,
                     delamination, post-buckling, consistency)
 ```
 
