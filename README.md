@@ -197,8 +197,11 @@ dominated by preprocessing and ensemble overhead.
 
 IM7/8552, design load N = (600, 200, 100) N/mm, 21 °C dry, angles {0, ±45, 90}, ≤ 24
 plies, thickness ≤ 3.2 mm, displacement ≤ 3 mm, **structural** safety factor ≥ 1.5
-(material, buckling and delamination; 5 % surrogate margin). Every surrogate Pareto design
-and the whole final population are re-analysed with the solver.
+(material, buckling and delamination; 5 % surrogate margin). Designs whose plies crack
+under the cure stresses alone are rejected by an exact solver check (no load, ~0.5 ms per
+new layup): they are absent from the training data, so the surrogate cannot recognise
+them. Every surrogate Pareto design and the whole final population are re-analysed with
+the solver.
 
 **Targeted sampling makes the surrogate usable for this problem**
 ([`scripts/targeted_sampling.py`](scripts/targeted_sampling.py),
@@ -219,7 +222,8 @@ same starting model for the same number of epochs without the targeted rows:
 * The test-set accuracy is the same with and without the targeted rows: the general
   improvement comes from the cleaned data and the extra training. The **optimisation**
   only works with the targeted rows: the surrogate-driven run then finds the same lightest
-  design as the solver-driven run, in 18.6 s instead of 127.9 s (6.9×).
+  design as the solver-driven run, in 24.3 s instead of 120.3 s (4.9×, including the
+  exact cure-cracking check below).
 * The 18 infeasible Pareto designs are all lighter (4.11 kg/m²) or marginal: the surrogate
   still over-predicts the safety factor of the selected designs by 21 % on average (it is
   unbiased on the targeted rows themselves, 0.5 %). This is the optimiser's selection
@@ -312,7 +316,7 @@ data/               laminate_dataset_v6.csv.gz, splits_v6.json, stress_test_v5.c
 models/             trained ensembles (*.pt) + training histories
 results/            metrics tables, figures/, optimization/, adaptive/, experimental_validation.csv
 docs/methodology.md equations, sampling, tolerances, models, metrics, validation, limitations
-tests/              63 unit tests (closed-form CLT / buckling / Hashin checks, hygrothermal,
+tests/              64 unit tests (closed-form CLT / buckling / Hashin checks, hygrothermal,
                     delamination, post-buckling, consistency)
 ```
 
@@ -417,9 +421,9 @@ viscoelastic relaxation, uniform moisture), ply-discount progressive failure wit
 nonlinearity or in-situ strengths, representative textbook material data and typical (not
 process-specific) tolerances. The experimental comparison covers six published results, so
 it supports, but does not prove, the models. The surrogate predicts the expected behaviour
-of a manufactured specimen from nominal inputs, is weak on delamination and near regime
-switches (residual cracking), and is valid only inside the sampled design space. Optimised
-designs must be verified with the solver. See [docs/methodology.md](docs/methodology.md).
+of a manufactured specimen from nominal inputs, is weak on delamination, is valid only
+inside the sampled design space and only for designs that do not crack in cure (check this
+with `analysis.residual_cracking`, as the optimiser does). Optimised designs must be verified with the solver. See [docs/methodology.md](docs/methodology.md).
 
 ## Author
 

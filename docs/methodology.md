@@ -357,8 +357,9 @@ NSGA-II with Deb's constrained domination. Objectives: areal mass (exact),
 displacement and **structural** safety factor (material, buckling and
 free-edge delamination) with a 5 %
 surrogate margin, thickness, ply count, angle set, optional balance
-(`A16 = A26 = 0`, exact), and a validity constraint keeping `|N|/h` inside the
-training range. Every Pareto design and the whole final population are
+(`A16 = A26 = 0`, exact), an exact cure-cracking constraint (residual-stress
+analysis without load; cure-cracked designs are absent from the training data)
+and a validity constraint keeping `|N|/h` inside the training range. Every Pareto design and the whole final population are
 re-analysed with the solver (nominal design); the reported feasibility is the
 solver feasibility.
 

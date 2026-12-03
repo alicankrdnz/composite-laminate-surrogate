@@ -202,3 +202,19 @@ def test_uncertainty_penalty_is_conservative_and_calibrated():
     _, cv0 = objectives_and_violation(prob, ev0, surrogate=True)
     _, cv = objectives_and_violation(prob, ev, surrogate=True)
     assert np.all(cv >= cv0 - 1e-12)
+
+
+def test_optimiser_rejects_designs_cracked_in_cure():
+    from laminate_surrogate.materials import Environment
+    from laminate_surrogate.optimization import cure_cracked, objectives_and_violation
+    kev = get_material("Kevlar49/epoxy")
+    prob = DesignProblem(material=kev, N=[200.0, 0, 0], env=Environment(-55.0, 0.0))
+    lams = [symmetric([0, 90, 0, 90], kev), symmetric([0, 0, 0], kev)]
+    cc = cure_cracked(prob, lams)
+    assert cc.tolist() == [True, False]
+    ev = {"weight": np.ones(2), "stiffness": np.ones(2), "failure_load": np.ones(2),
+          "failure_index": np.full(2, 0.1), "safety_factor": np.full(2, 5.0),
+          "displacement": np.full(2, 0.1), "thickness": np.array([l.thickness for l in lams]),
+          "coupling": np.zeros(2), "cure_cracked": cc}
+    _, cv = objectives_and_violation(prob, ev, surrogate=False)
+    assert cv[0] > 0 and cv[1] == 0

@@ -31,7 +31,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from .analysis import analyze_laminate
+from .analysis import analyze_laminate, condition, residual_cracking
 from .materials import Environment
 from .laminate import Laminate, stacking_signature, symmetric
 from .materials import Lamina
@@ -90,8 +90,28 @@ def shear_coupling(lam: Laminate) -> float:
 # Evaluators: return dict of arrays with keys
 #   weight, stiffness, failure_load, failure_index, safety_factor, displacement
 # ---------------------------------------------------------------------------
+def cure_cracked(problem: DesignProblem, lams: List[Laminate],
+                 cache: Optional[Dict] = None) -> np.ndarray:
+    """Exact check (solver, no load): does any ply crack under the hygrothermal
+    residual stresses alone? Such designs have FPF = 0 and are absent from the
+    training data, so the surrogate cannot recognise them. ``cache`` (dict)
+    memoises the result per stacking sequence (NSGA-II revisits many)."""
+    out = np.empty(len(lams), bool)
+    for i, l in enumerate(lams):
+        key = (l.material.name, problem.env, tuple(np.round(l.angles, 6)),
+               tuple(np.round(l.thicknesses, 9)))
+        if cache is not None and key in cache:
+            out[i] = cache[key]
+            continue
+        out[i] = bool(residual_cracking(condition(l, problem.env)).any())
+        if cache is not None:
+            cache[key] = out[i]
+    return out
+
+
 def surrogate_evaluator(surrogate) -> Callable:
     from .training import design_frame
+    cache: Dict = {}
 
     def evaluate(problem: DesignProblem, lams: List[Laminate]) -> Dict[str, np.ndarray]:
         df = design_frame(lams, problem.N, surrogate.pre.max_plies, problem.env)
@@ -100,6 +120,7 @@ def surrogate_evaluator(surrogate) -> Callable:
             "weight": np.array([l.areal_mass for l in lams]),
             "thickness": np.array([l.thickness for l in lams]),
             "coupling": np.array([shear_coupling(l) for l in lams]),
+            "cure_cracked": cure_cracked(problem, lams, cache),
             "stiffness": p[problem.stiffness_metric],
             "failure_load": p["fpf_load"],
             "failure_index": p["fi_max"],
@@ -156,6 +177,8 @@ def objectives_and_violation(problem: DesignProblem, ev: Dict[str, np.ndarray],
           + np.maximum(0, ev["thickness"] - problem.max_thickness) / problem.max_thickness)
     if problem.balanced:
         cv = cv + np.maximum(0.0, ev["coupling"] - 1e-9)  # geometric, exact (no surrogate)
+    if "cure_cracked" in ev:  # exact residual-stress check (no surrogate)
+        cv = cv + ev["cure_cracked"].astype(float)
     if surrogate:
         s_avg = np.linalg.norm(problem.N) / ev["thickness"]
         lo, hi = problem.training_stress_range

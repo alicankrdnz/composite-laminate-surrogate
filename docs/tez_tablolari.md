@@ -220,7 +220,7 @@ Not: Zayıf noktalar, nihai modellerle aynı yer gerçeğiyle (Hashin, kürlenme
 | Metrik | Vekil güdümlü (1D-CNN) | CLT güdümlü |
 |---|---|---|
 | Fonksiyon değerlendirmesi | 24.160 | – |
-| Çalışma süresi [s] | 18,6 | 127,9 |
+| Çalışma süresi [s] | 24,3 | 120,3 |
 | Pareto çözüm sayısı | 54 | 37 |
 | CLT ile doğrulanmış uygun çözüm | 36 / 54 | – |
 | En hafif uygun tasarım [kg/m²] | 4,52 | 4,52 |

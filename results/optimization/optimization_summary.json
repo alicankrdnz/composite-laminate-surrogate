@@ -1,6 +1,6 @@
 {
  "n_evaluations": 24160,
- "runtime_s": 18.606160600000294,
+ "runtime_s": 24.323034000000916,
  "n_pareto": 54,
  "n_feasible_after_clt": 36,
  "mean_abs_rel_err_pct": {
@@ -20,9 +20,9 @@
  },
  "mean_sf_overprediction_pct": 20.635160495909965,
  "lightest_feasible_kg_m2": 4.524740000000002,
- "clt_driven_runtime_s": 127.93815339999855,
+ "clt_driven_runtime_s": 120.34008970000286,
  "clt_driven_n_pareto": 37,
- "optimizer_speedup": 6.876117870335728,
+ "optimizer_speedup": 4.947577251258965,
  "lightest_feasible_surrogate_run_kg_m2": 4.524740000000002,
  "lightest_feasible_clt_run_kg_m2": 4.524740000000002
 }
