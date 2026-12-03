@@ -121,16 +121,16 @@ Not: Gizli üretim değişkenliği (numune saçılımı) nedeniyle tam kritik ta
 
 | Model | Tür | Parametre sayısı (üye başına) | Eğitim süresi [dk] | σ1 R² | Kritik oryantasyon [%] |
 |---|---|---|---|---|---|
-| MLP | Tek model | 1.054.088 | 1,9 | -0,467 | 43,2 |
-| MLP | 3'lü topluluk | 1.054.088 | 5,8 | 0,051 | 45,3 |
-| ResMLP | Tek model | 2.798.344 | 4,5 | -2,617 | 52,0 |
-| ResMLP | 3'lü topluluk | 2.798.344 | 13,5 | -0,833 | 52,9 |
-| 1D-CNN | Tek model | 783.541 | 9,5 | 0,850 | 75,2 |
-| 1D-CNN | 3'lü topluluk | 783.541 | 29,2 | 0,887 | 76,6 |
-| Fizik-bilgili hibrit | Tek model | 1.672.657 | 5,0 | 0,993 | 75,1 |
-| Fizik-bilgili hibrit | 3'lü topluluk | 1.672.657 | 15,5 | 0,994 | 76,6 |
+| MLP | Tek model | 1.054.088 | 14,8 | -0,467 | 43,2 |
+| MLP | 3'lü topluluk | 1.054.088 | 42,8 | 0,051 | 45,3 |
+| ResMLP | Tek model | 2.798.344 | 21,4 | -2,617 | 52,0 |
+| ResMLP | 3'lü topluluk | 2.798.344 | 68,1 | -0,833 | 52,9 |
+| 1D-CNN | Tek model | 783.541 | 57,7 | 0,850 | 75,2 |
+| 1D-CNN | 3'lü topluluk | 783.541 | 167,7 | 0,887 | 76,6 |
+| Fizik-bilgili hibrit | Tek model | 1.672.657 | 42,5 | 0,993 | 75,1 |
+| Fizik-bilgili hibrit | 3'lü topluluk | 1.672.657 | 98,2 | 0,994 | 76,6 |
 
-Not: Topluluk için eğitim süresi üyelerin sürelerinin toplamıdır (CPU süresi); üyeler paralel eğitilmiştir.
+Not: Topluluk için eğitim süresi üyelerin sürelerinin toplamıdır (CPU süresi); üyeler paralel eğitilmiştir. Süre, ana eğitim ile kürlenme-çatlaklı satırlar çıkarıldıktan sonraki ince ayarı (en çok 20 epoch) kapsar; hedefli örnekleme ince ayarının (30 epoch) süresi ayrıca kaydedilmediği için dâhil değildir (tüm hedefli örnekleme turu, etiketleme dâhil 43 dk sürmüştür).
 
 ## Tablo 8. Fiziksel tutarlılık metrikleri (test)
 
@@ -172,7 +172,7 @@ Not: Klasik modeller tabaka gerilmesi üretmediği için denge, z-simetri ve art
 | 2. tur (ince ayar) | zorlama testi | 38.116 | 10,4 | 10,4 | 41,0 | 51,5 | 0,908 |
 | 2. tur (ince ayar) | test | 38.116 | 9,1 | 9,0 | 35,5 | 45,5 | 0,946 |
 
-Not: Zayıf noktalar, nihai modellerle aynı yer gerçeğiyle (Hashin, kürlenme artık gerilmeleri, burkulma, gizli üretim değişkenliği) eğitilen model kullanılarak aranmış ve aday tasarımlar aynı çözücüyle etiketlenmiştir. Test ve zorlama testi tasarımları adaylardan çıkarılmıştır.
+Not: Zayıf noktalar, nihai modellerle aynı yer gerçeğiyle (Hashin, kürlenme artık gerilmeleri, burkulma, gizli üretim değişkenliği) eğitilen model kullanılarak aranmış ve aday tasarımlar aynı çözücüyle etiketlenmiştir. Test ve zorlama testi tasarımları adaylardan çıkarılmıştır. Bu tablo, kürlenme sırasında çatlayan satırlar (%1,5) veriden çıkarılmadan önceki v5 koşusuna aittir; eğilimi göstermek içindir, sayılar nihai modellerinkiyle doğrudan karşılaştırılmamalıdır.
 
 ## Tablo 11. 1D-CNN alt grup başarımı (test)
 

@@ -161,6 +161,10 @@ def plot_loss_curves(histories: Dict[str, Dict], path=None):
         c = MODEL_COLORS.get(name)
         ax.plot(h["train"], color=c, lw=1, alpha=0.6, label=f"{name} train")
         ax.plot(h["val"], color=c, lw=1.6, ls="--", label=f"{name} validation")
+        for s in h.get("finetune_starts", []):  # start of a fine-tuning phase (lr reset)
+            ax.axvline(s, color=c, lw=0.8, ls=":", alpha=0.8)
+    if any(h.get("finetune_starts") for h in histories.values()):
+        ax.plot([], [], color="0.4", lw=0.8, ls=":", label="fine-tuning starts")
     ax.set_yscale("log")
     ax.set_xlabel("epoch")
     ax.set_ylabel("loss (standardised MSE)")

@@ -49,7 +49,8 @@ from laminate_surrogate.dataset import label_designs, validate_dataset  # noqa: 
 from laminate_surrogate.laminate import stacking_signature  # noqa: E402
 from laminate_surrogate.materials import Environment, get_material  # noqa: E402
 from laminate_surrogate.optimization import DesignProblem, surrogate_evaluator  # noqa: E402
-from laminate_surrogate.training import Surrogate, TrainConfig, train_member  # noqa: E402
+from laminate_surrogate.training import (Surrogate, TrainConfig, append_history,  # noqa: E402
+                                         train_member)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adaptive_sampling import settings_of  # noqa: E402
@@ -126,8 +127,10 @@ def finetune(cfg, arch, ckpt, ds_path, sp_path, epochs, lr, patience):
     torch.save({"members": [sd for _, _, sd, _ in res], "arch": arch,
                 "model_kwargs": old["model_kwargs"], "preprocessor": old["preprocessor"]},
                ckpt)
-    with open(Path(ckpt).with_suffix(".history.json"), "w") as f:
-        json.dump([h for _, _, _, h in res], f)
+    hpath = Path(ckpt).with_suffix(".history.json")
+    old_h = json.loads(hpath.read_text()) if hpath.exists() else [{}] * len(res)
+    with open(hpath, "w") as f:  # keep the full training history, not only this phase
+        json.dump([append_history(o, h) for o, (_, _, _, h) in zip(old_h, res)], f)
 
 
 def main(argv=None):

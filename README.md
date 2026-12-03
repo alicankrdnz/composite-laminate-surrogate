@@ -78,6 +78,13 @@ with its source):
 
 ![Validation against experiments](results/figures/experimental_validation.png)
 
+**Independent FE check (Ansys ACP).** `scripts/acp_validation_package.py` writes, for three
+IM7/8552 laminates (quasi-isotropic reference, the lightest feasible Pareto design and a
+buckling-critical compression–shear panel), the ACP material card, ply tables, loads,
+boundary conditions and the solver's expected ply stresses, residual stresses, reserve
+factors (five criteria) and buckling factor, with a comparison template
+(`results/acp_validation/`, instructions in its README).
+
 ### Accuracy in physical units (R² / median relative error)
 
 | target | Physics-informed | 1D CNN | ResMLP | MLP | Grad. Boosting | Random Forest | Linear Reg. |
@@ -306,7 +313,7 @@ laminate_surrogate/
   visualization.py  engineering plots
 scripts/            generate_dataset, rebuild_thesis_data, adaptive_sampling, targeted_sampling,
                     train_and_evaluate, validate_examples, validate_experiments,
-                    optimize_laminate, run_pipeline, make_thesis_tables
+                    optimize_laminate, run_pipeline, make_thesis_tables, acp_validation_package
 examples/           01_clt_analysis.py  02_surrogate_prediction.py  03_optimize_custom.py
 configs/            thesis.yaml (results above), default.yaml, quick.yaml (smoke test)
 data/               laminate_dataset_v6.csv.gz, splits_v6.json, stress_test_v5.csv.gz,
@@ -314,9 +321,10 @@ data/               laminate_dataset_v6.csv.gz, splits_v6.json, stress_test_v5.c
                     (v5_base = random designs, v5 = + general adaptive sampling,
                     v6 = + targeted sampling)
 models/             trained ensembles (*.pt) + training histories
-results/            metrics tables, figures/, optimization/, adaptive/, experimental_validation.csv
+results/            metrics tables, figures/, optimization/, adaptive/, acp_validation/,
+                    experimental_validation.csv
 docs/methodology.md equations, sampling, tolerances, models, metrics, validation, limitations
-tests/              64 unit tests (closed-form CLT / buckling / Hashin checks, hygrothermal,
+tests/              65 unit tests (closed-form CLT / buckling / Hashin checks, hygrothermal,
                     delamination, post-buckling, consistency)
 ```
 

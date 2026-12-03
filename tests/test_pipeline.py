@@ -12,7 +12,7 @@ from laminate_surrogate.optimization import (NSGA2, DesignProblem, NSGA2Config, 
                                              crowding_distance, non_dominated_sort)
 from laminate_surrogate.preprocessing import (PLY_CHANNELS, SCALAR_FEATURES, Preprocessor,
                                               group_split)
-from laminate_surrogate.training import N_PLY_OUT, model_dims
+from laminate_surrogate.training import N_PLY_OUT, append_history, model_dims
 
 
 def _small():
@@ -218,3 +218,16 @@ def test_optimiser_rejects_designs_cracked_in_cure():
           "coupling": np.zeros(2), "cure_cracked": cc}
     _, cv = objectives_and_violation(prob, ev, surrogate=False)
     assert cv[0] > 0 and cv[1] == 0
+
+
+def test_finetune_history_is_appended_not_overwritten():
+    base = {"train": [3.0, 2.0, 1.0], "val": [3.0, 2.0, 1.5], "lr": [1e-3] * 3,
+            "train_time_s": 100.0, "best_val": 1.5}
+    ft = {"train": [0.9, 0.8], "val": [1.4, 1.45], "lr": [5e-4] * 2,
+          "train_time_s": 10.0, "best_val": 1.4}
+    h = append_history(base, ft)
+    assert h["train"] == [3.0, 2.0, 1.0, 0.9, 0.8] and len(h["val"]) == 5
+    assert h["train_time_s"] == 110.0 and h["best_val"] == 1.4
+    assert h["finetune_starts"] == [3]
+    h2 = append_history(h, ft)  # a second fine-tuning phase
+    assert h2["finetune_starts"] == [3, 5] and h2["train_time_s"] == 120.0

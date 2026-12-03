@@ -170,6 +170,26 @@ def train_member(job: Dict):
 # ---------------------------------------------------------------------------
 # Persistence & inference
 # ---------------------------------------------------------------------------
+PER_EPOCH_KEYS = ("train", "val", "val_scalar", "val_ply", "val_crit", "lr")
+
+
+def append_history(old: Dict, new: Dict) -> Dict:
+    """History of a fine-tuning run appended to the history it started from.
+
+    Per-epoch curves are concatenated, ``train_time_s`` is summed and the epoch
+    at which each fine-tuning phase starts is recorded in ``finetune_starts``,
+    so loss plots and training-time tables show the whole training, not only
+    the last fine-tuning phase.
+    """
+    out = dict(new)
+    for k in PER_EPOCH_KEYS:
+        if k in old and k in new:
+            out[k] = list(old[k]) + list(new[k])
+    out["train_time_s"] = float(old.get("train_time_s", 0.0)) + float(new.get("train_time_s", 0.0))
+    out["finetune_starts"] = list(old.get("finetune_starts", [])) + [len(old.get("train", []))]
+    return out
+
+
 def save_surrogate(path: Path, members: Sequence[nn.Module], cfg: TrainConfig,
                    pre: Preprocessor, histories: Sequence[Dict]) -> None:
     """Save an ensemble (one or more members of the same architecture)."""

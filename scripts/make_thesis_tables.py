@@ -193,7 +193,10 @@ def main(argv=None):
            table(["Model", "Tür", "Parametre sayısı (üye başına)", "Eğitim süresi [dk]", "σ1 R²",
                   "Kritik oryantasyon [%]"], rows),
            "\nNot: Topluluk için eğitim süresi üyelerin sürelerinin toplamıdır (CPU süresi); "
-           "üyeler paralel eğitilmiştir.\n"]
+           "üyeler paralel eğitilmiştir. Süre, ana eğitim ile kürlenme-çatlaklı satırlar "
+           "çıkarıldıktan sonraki ince ayarı (en çok 20 epoch) kapsar; hedefli örnekleme "
+           "ince ayarının (30 epoch) süresi ayrıca kaydedilmediği için dâhil değildir "
+           "(tüm hedefli örnekleme turu, etiketleme dâhil 43 dk sürmüştür).\n"]
 
     # 8 consistency
     pc = pd.read_csv(R / "physics_consistency_metrics.csv").set_index("model")
@@ -246,7 +249,9 @@ def main(argv=None):
            "\nNot: Zayıf noktalar, nihai modellerle aynı yer gerçeğiyle (Hashin, kürlenme artık "
            "gerilmeleri, burkulma, gizli üretim değişkenliği) eğitilen model kullanılarak "
            "aranmış ve aday tasarımlar aynı çözücüyle etiketlenmiştir. Test ve zorlama testi "
-           "tasarımları adaylardan çıkarılmıştır.\n"]
+           "tasarımları adaylardan çıkarılmıştır. Bu tablo, kürlenme sırasında çatlayan "
+           "satırlar (%1,5) veriden çıkarılmadan önceki v5 koşusuna aittir; eğilimi "
+           "göstermek içindir, sayılar nihai modellerinkiyle doğrudan karşılaştırılmamalıdır.\n"]
 
     # 11 generalisation
     gb = pd.read_csv(R / f"generalisation_breakdown_{best}.csv")
