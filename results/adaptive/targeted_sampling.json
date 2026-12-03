@@ -1,0 +1,16 @@
+{
+ "n_candidates_labelled": 4920,
+ "n_candidates_valid": 4918,
+ "n_added": 3000,
+ "added_by_source": {
+  "targeted_random": 1575,
+  "targeted_opt": 1425
+ },
+ "candidate_structural_sf_median_abs_err_pct": 14.454949831871867,
+ "candidate_structural_sf_mean_log_bias_pct": 8.969687716636642,
+ "targeted_opt_mean_sf_bias_pct": 12.006145327168467,
+ "targeted_random_mean_sf_bias_pct": 7.068440578557354,
+ "after_candidate_structural_sf_median_abs_err_pct": 14.781988826592457,
+ "after_candidate_structural_sf_mean_log_bias_pct": -3.7942120391034084,
+ "runtime_min": 43.30147792000001
+}

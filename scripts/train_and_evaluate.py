@@ -74,8 +74,12 @@ def main(argv=None):
     d_tr, d_va, d_te = (df.iloc[split[k]].reset_index(drop=True) for k in ("train", "val", "test"))
     print(f"train {len(d_tr)}  val {len(d_va)}  test {len(d_te)} rows")
 
-    pre = Preprocessor(max_plies=cfg["dataset"]["max_plies"]).fit(d_tr)
     archs = args.archs or tc["architectures"]
+    if args.eval_only:  # the saved models carry the preprocessor they were trained with
+        pre = Preprocessor.from_state_dict(torch.load(
+            model_dir / f"{archs[0]}.pt", map_location="cpu", weights_only=True)["preprocessor"])
+    else:
+        pre = Preprocessor(max_plies=cfg["dataset"]["max_plies"]).fit(d_tr)
     preds, histories, rows, ply_rows, timing = {}, {}, [], [], {}
     sur_objs = {}
     n_ens = int(tc.get("ensemble_size", 1))

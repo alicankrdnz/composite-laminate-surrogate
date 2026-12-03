@@ -8,8 +8,8 @@
 # strengths use unit-mean Weibull factors. uncertainty: false gives the idealised data.
 seed: 42
 paths:
-  dataset: data/laminate_dataset_v5.csv.gz
-  splits: data/splits_v5.json
+  dataset: data/laminate_dataset_v6.csv.gz
+  splits: data/splits_v6.json
   example_dataset: data/example/laminate_dataset_sample.csv
   models: models
   results: results
