@@ -43,13 +43,17 @@ LOADS = {"combined": "birleşik", "uniaxial_x": "tek eksenli x", "uniaxial_y": "
 SOURCES = {"random_v1": "rastgele tasarım", "adaptive_opt_r1": "uyarlamalı, optimizasyon (1. tur)",
            "adaptive_opt_r2": "uyarlamalı, optimizasyon (2. tur)",
            "adaptive_coupled_r1": "uyarlamalı, kuplajlı (1. tur)",
-           "adaptive_coupled_r2": "uyarlamalı, kuplajlı (2. tur)"}
+           "adaptive_coupled_r2": "uyarlamalı, kuplajlı (2. tur)",
+           "targeted_opt": "hedefli, optimizasyon popülasyonları",
+           "targeted_random": "hedefli, tasarım uzayından rastgele"}
 CASES = {"Quasi-isotropic skin, uniaxial tension": "Yarı-izotropik kaplama, tek eksenli çekme",
          "Cross-ply, biaxial load": "Çapraz katmanlı (0/90), iki eksenli yük",
          "Torsion tube wall (±45), shear": "Burulma tüpü duvarı (±45), kayma",
          "FS monocoque side panel, combined": "FS monokok yan paneli, birleşik yük",
          "E-glass fairing, compression + shear": "E-camı kaporta, basma + kayma",
-         "Kevlar impact layer, tension": "Kevlar darbe katmanı, çekme"}
+         "Kevlar impact layer, tension": "Kevlar darbe katmanı, çekme",
+         "Kevlar impact layer, tension (21 °C, 1 % moisture)":
+             "Kevlar darbe katmanı, çekme (21 °C, %1 nem)"}
 
 
 def f(x, d=3):
@@ -340,6 +344,31 @@ def main(argv=None):
                "AIAA-97-1187 (Shahid ray-kesme deneyi; Starnes & Rouse C4 paneli). "
                "Ayrıntılar `data/experimental/benchmarks.json` dosyasındadır. C4 panelinin "
                "boyutu eğitim verisinin dışında olduğundan vekil model için değerlendirilmemiştir.\n"]
+
+    # 17 targeted sampling vs. control
+    ts = R / "optimization" / "targeted_sampling_study.csv"
+    if ts.exists():
+        t = pd.read_csv(ts)
+        NAME = {"before targeted sampling": "hedefli örneklemeden önce",
+                "control: same extra training, no targeted rows":
+                    "kontrol: aynı ek eğitim, hedefli veri yok",
+                "after targeted sampling": "hedefli örneklemeden sonra",
+                "solver-driven NSGA-II (reference)": "çözücü güdümlü NSGA-II (referans)"}
+        rows = [[NAME.get(r["surrogate"], r["surrogate"]), f(r["test_structural_sf_r2"]),
+                 f(r["test_structural_sf_median_err_pct"], 1),
+                 f(r["stress_test_sf_p95_err_pct"], 1),
+                 "–" if pd.isna(r["pareto_clt_feasible"]) else
+                 f"{int(r['pareto_clt_feasible'])} / {int(r['surrogate_pareto'])}",
+                 "–" if pd.isna(r["population_clt_feasible"]) else
+                 f"{int(r['population_clt_feasible'])} / 160",
+                 f(r["lightest_verified_kg_m2"], 3)] for _, r in t.iterrows()]
+        md += ["\n## Tablo 17. Optimizasyon problemine hedefli örnekleme ve kontrol deneyi\n\n",
+               table(["Vekil model", "Test R² yapısal SF", "Test medyan hata [%]",
+                      "Stres testi SF p95 hata [%]", "CLT-uygun Pareto", "CLT-uygun son popülasyon",
+                      "En hafif doğrulanmış tasarım [kg/m²]"], rows),
+               "\nIM7/8552, N = (600, 200, 100) N/mm, yapısal SF ≥ 1,5. Kontrol: aynı başlangıç "
+               "modeli aynı epoch sayısıyla hedefli satırlar olmadan ince ayarlanmıştır. Test "
+               "doğruluğu aynıdır; optimizasyondaki kazanç hedefli veriden gelir.\n"]
 
     out = resolve(args.out)
     out.write_text("".join(md), encoding="utf-8")

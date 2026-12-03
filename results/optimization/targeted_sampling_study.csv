@@ -1,0 +1,5 @@
+surrogate,test_structural_sf_r2,test_structural_sf_median_err_pct,stress_test_sf_p95_err_pct,surrogate_pareto,pareto_clt_feasible,population_clt_feasible,lightest_verified_kg_m2
+before targeted sampling,0.961,8.4,44.3,31,3,17,4.936
+"control: same extra training, no targeted rows",0.978,7.7,38.3,1,0,0,
+after targeted sampling,0.978,7.7,37.6,54,36,105,4.525
+solver-driven NSGA-II (reference),,,,37,37,,4.525

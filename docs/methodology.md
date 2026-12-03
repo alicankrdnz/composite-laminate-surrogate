@@ -251,7 +251,13 @@ solver at the problem's environment (21 °C, dry); 3,000 rows (70 %
 worst-predicted, 30 % random) are added and every ensemble is fine-tuned
 (30 epochs, lr 5·10⁻⁴, same preprocessor). Test and stress-test layups are
 excluded. Cost: 4,920 solver labels, a fifth of the 24,160 evaluations of a
-solver-driven NSGA-II run.
+solver-driven NSGA-II run. After the cure-cracked rows were removed (§1) all
+ensembles were fine-tuned for 20 more epochs. *Control:* the same starting
+model fine-tuned for the same 50 epochs on v5 without the targeted rows has the
+same test accuracy (structural SF R² 0.978) but finds no solver-feasible design
+for the optimisation problem (0/160 in the final population vs. 105/160), so the
+optimisation gain is due to the targeted rows, not to the extra training
+(`results/optimization/targeted_sampling_study.csv`).
 
 Data pipeline: `rebuild_thesis_data.py` (relabel the random design set, v5_base) →
 `adaptive_sampling.py` (augmented set v5) → `train_and_evaluate.py` (trained on
@@ -362,7 +368,7 @@ surrogate SF and displacement by `SF·e^(−z s)` and `d·e^(+z s)`, where
 predictions of the ensemble members and `s₀` a floor; `auto` sets `s₀` to the
 median spread and `z` to the 90 % quantile of `(log ŷ − log y)/s` on the
 stress test. It was evaluated before targeted sampling and lowered the solver
-feasibility (README), because the ensemble members agree in the region the
+feasibility (README, `uncertainty_penalty_study.csv`), because the ensemble members agree in the region the
 optimiser selects while being wrong together.
 
 ## 8. Limitations

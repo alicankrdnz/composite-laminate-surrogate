@@ -14,8 +14,8 @@ Tüm değerler `results/` klasöründeki CSV dosyalarından `scripts/make_thesis
 | Kaynak: uyarlamalı, optimizasyon (1. tur) | 3.721 (%6,9) |
 | Kaynak: uyarlamalı, kuplajlı (1. tur) | 2.165 (%4,0) |
 | Kaynak: uyarlamalı, kuplajlı (2. tur) | 2.130 (%3,9) |
-| Kaynak: targeted_random | 1.574 (%2,9) |
-| Kaynak: targeted_opt | 1.424 (%2,6) |
+| Kaynak: hedefli, tasarım uzayından rastgele | 1.574 (%2,9) |
+| Kaynak: hedefli, optimizasyon popülasyonları | 1.424 (%2,6) |
 | Malzeme: IM7/8552 | 12.962 (%23,9) |
 | Malzeme: T300/5208 | 10.544 (%19,5) |
 | Malzeme: Kevlar49/epoxy | 10.435 (%19,3) |
@@ -236,7 +236,7 @@ Not: Zayıf noktalar, nihai modellerle aynı yer gerçeğiyle (Hashin, kürlenme
 | Burulma tüpü duvarı (±45), kayma | AS4/3501-6 | [45/-45/45/-45/45/-45]s | 0,129 | 0,140 | 8,6 | 254 | 258 | 1,5 |
 | FS monokok yan paneli, birleşik yük | IM7/8552 | [0/0/45/-45/90/0/30/-30]s | 0,609 | 0,581 | -4,6 | 584 | 523 | -10,4 |
 | E-camı kaporta, basma + kayma | E-glass/epoxy | [0/60/-60/90/60/-60]s | 0,043 | 0,045 | 5,8 | 325 | 277 | -14,8 |
-| Kevlar impact layer, tension (21 °C, 1 % moisture) | Kevlar49/epoxy | [0/90/45/-45/0]s | 1,146 | 1,169 | 2,0 | 309 | 315 | 2,0 |
+| Kevlar darbe katmanı, çekme (21 °C, %1 nem) | Kevlar49/epoxy | [0/90/45/-45/0]s | 1,146 | 1,169 | 2,0 | 309 | 315 | 2,0 |
 
 ## Tablo 15. Serbest kenar delaminasyonu ve burkulma-sonrası göçme (test)
 
@@ -264,3 +264,14 @@ N_d: serbest kenar delaminasyon başlangıç yükü (Kim-Soni ortalama gerilme, 
 | Starnes-Rouse C4 (compression) | Göçme yükü |Nx| [N/mm] | 568,4 | 653,7 | 15,0 | – | – | doğrulama |
 
 Kaynaklar: O'Brien, NASA TM-84592 (1983); Sleight, Knight & Wang, AIAA-97-1187 (Shahid ray-kesme deneyi; Starnes & Rouse C4 paneli). Ayrıntılar `data/experimental/benchmarks.json` dosyasındadır. C4 panelinin boyutu eğitim verisinin dışında olduğundan vekil model için değerlendirilmemiştir.
+
+## Tablo 17. Optimizasyon problemine hedefli örnekleme ve kontrol deneyi
+
+| Vekil model | Test R² yapısal SF | Test medyan hata [%] | Stres testi SF p95 hata [%] | CLT-uygun Pareto | CLT-uygun son popülasyon | En hafif doğrulanmış tasarım [kg/m²] |
+|---|---|---|---|---|---|---|
+| hedefli örneklemeden önce | 0,961 | 8,4 | 44,3 | 3 / 31 | 17 / 160 | 4,936 |
+| kontrol: aynı ek eğitim, hedefli veri yok | 0,978 | 7,7 | 38,3 | 0 / 1 | 0 / 160 | – |
+| hedefli örneklemeden sonra | 0,978 | 7,7 | 37,6 | 36 / 54 | 105 / 160 | 4,525 |
+| çözücü güdümlü NSGA-II (referans) | – | – | – | 37 / 37 | – | 4,525 |
+
+IM7/8552, N = (600, 200, 100) N/mm, yapısal SF ≥ 1,5. Kontrol: aynı başlangıç modeli aynı epoch sayısıyla hedefli satırlar olmadan ince ayarlanmıştır. Test doğruluğu aynıdır; optimizasyondaki kazanç hedefli veriden gelir.
